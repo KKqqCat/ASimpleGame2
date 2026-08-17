@@ -267,8 +267,8 @@ ASG.Engine = class {
     const ctx = this.ctx;
     const { viewW, viewH } = this;
 
-    ctx.fillStyle = '#0e1116';
-    ctx.fillRect(0, 0, viewW, viewH);
+    // 程序化视差背景（天空渐变 / 星空 / 山 / 云 / 前景）
+    ASG.Background.draw(ctx, this.camera, viewW, viewH, this.time);
 
     if (this.world && this.player) {
       this.world.time = this.time;

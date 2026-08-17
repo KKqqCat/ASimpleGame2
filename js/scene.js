@@ -20,8 +20,8 @@ ASG.Scene = class {
     this.time = 0;
   }
 
-  seg(ax, ay, bx, by) {
-    this.segments.push({ ax, ay, bx, by });
+  seg(ax, ay, bx, by, kind = 'ground') {
+    this.segments.push({ ax, ay, bx, by, kind }); // kind: ground 地面 / platform 浮空平台
     return this;
   }
 
@@ -92,10 +92,10 @@ ASG.Scene = class {
     this.seg(760, 430, 3200, 430);  // 高地
 
     // —— 浮空平台（都可跳上去）——
-    this.seg(1050, 330, 1300, 330);
-    this.seg(1600, 360, 1800, 360);
-    this.seg(1950, 300, 2150, 300);
-    this.seg(2550, 360, 2700, 360);
+    this.seg(1050, 330, 1300, 330, 'platform');
+    this.seg(1600, 360, 1800, 360, 'platform');
+    this.seg(1950, 300, 2150, 300, 'platform');
+    this.seg(2550, 360, 2700, 360, 'platform');
 
     // —— 装饰（线条画工厂，见文件底部）——
     this.add(ASG.Scene.sun(130, 95));
@@ -109,9 +109,23 @@ ASG.Scene = class {
     this.add(ASG.Scene.tree(1380, 430));
     this.add(ASG.Scene.tree(1830, 430));
     this.add(ASG.Scene.tree(2300, 430));
-    this.add(ASG.Scene.grassRow(40, 480, G, 48));
-    this.add(ASG.Scene.grassRow(820, 1500, 430, 56));
-    this.add(ASG.Scene.grassRow(2380, 3200, 430, 64));
+    this.add(ASG.Scene.tree(680, 430, 0.8));
+    this.add(ASG.Scene.tree(2900, 430, 0.9));
+    this.add(ASG.Scene.grassRow(40, 480, G, 40));
+    this.add(ASG.Scene.grassRow(820, 1500, 430, 46));
+    this.add(ASG.Scene.grassRow(2380, 3200, 430, 54));
+    this.add(ASG.Scene.rock(210, G, 1));
+    this.add(ASG.Scene.rock(430, G, 1.3));
+    this.add(ASG.Scene.rock(900, 430, 1.1));
+    this.add(ASG.Scene.rock(1550, 430, 0.9));
+    this.add(ASG.Scene.rock(2530, 430, 1.2));
+    this.add(ASG.Scene.rock(3000, 430, 1.4));
+    this.add(ASG.Scene.flower(150, G));
+    this.add(ASG.Scene.flower(365, G, '#7fb2ff'));
+    this.add(ASG.Scene.flower(860, 430, '#7fd8a4'));
+    this.add(ASG.Scene.flower(1450, 430, '#c79bff'));
+    this.add(ASG.Scene.flower(2470, 430, '#7fb2ff'));
+    this.add(ASG.Scene.flower(2860, 430, '#ff8a5c'));
     this.add(ASG.Scene.flag(this.finish.x - 8, 430));
 
     // —— 五色灵气（金木水火土，收集后计入灵气环成分）——
@@ -132,8 +146,16 @@ ASG.Scene = class {
   }
 
   draw(ctx) {
-    // 地形线段（粗线条 = 可站立的实体）
+    // 地形：先画"土体"（粗暗线，体量感；地面厚、平台薄），再画亮色顶线
     ctx.lineCap = 'round';
+    ctx.strokeStyle = '#232d3f';
+    for (const s of this.segments) {
+      ctx.lineWidth = s.kind === 'platform' ? 7 : 11;
+      ctx.beginPath();
+      ctx.moveTo(s.ax, s.ay);
+      ctx.lineTo(s.bx, s.by);
+      ctx.stroke();
+    }
     ctx.strokeStyle = '#7e8b9c';
     ctx.lineWidth = 3;
     for (const s of this.segments) {
@@ -141,6 +163,21 @@ ASG.Scene = class {
       ctx.moveTo(s.ax, s.ay);
       ctx.lineTo(s.bx, s.by);
       ctx.stroke();
+    }
+    // 浮空平台支柱（两端小竖线，增加支撑感）
+    ctx.strokeStyle = '#4a5668';
+    ctx.lineWidth = 2.5;
+    for (const s of this.segments) {
+      if (s.kind === 'platform') {
+        ctx.beginPath();
+        ctx.moveTo(s.ax + 7, s.ay);
+        ctx.lineTo(s.ax + 7, s.ay + 15);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(s.bx - 7, s.by);
+        ctx.lineTo(s.bx - 7, s.by + 15);
+        ctx.stroke();
+      }
     }
     // 装饰
     for (const d of this.decor) {
@@ -200,20 +237,63 @@ ASG.Scene = class {
     };
   }
 
-  static tree(x, baseY) {
+  static tree(x, baseY, s = 1) {
     return {
       draw(ctx) {
+        ctx.save();
+        ctx.translate(x, baseY);
+        ctx.scale(s, s);
         ctx.lineCap = 'round';
         ctx.strokeStyle = '#7a5b3a';
         ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(x, baseY); ctx.lineTo(x, baseY - 46); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -46); ctx.stroke();
         ctx.strokeStyle = '#4c7a52';
         ctx.lineWidth = 2.5;
         ctx.fillStyle = 'rgba(76,122,82,0.16)';
-        const blobs = [[x, baseY - 60, 17], [x - 12, baseY - 49, 12], [x + 13, baseY - 49, 12]];
+        const blobs = [[0, -60, 17], [-12, -49, 12], [13, -49, 12]];
         for (const [bx, by, br] of blobs) {
           ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
+        ctx.restore();
+      },
+    };
+  }
+
+  static rock(x, y, s = 1) {
+    return {
+      draw(ctx) {
+        ctx.save();
+        ctx.strokeStyle = '#5d6b7d';
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(x - 10 * s, y);
+        ctx.lineTo(x - 4 * s, y - 7 * s);
+        ctx.lineTo(x + 3 * s, y - 9 * s);
+        ctx.lineTo(x + 9 * s, y - 3 * s);
+        ctx.lineTo(x + 12 * s, y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      },
+    };
+  }
+
+  static flower(x, y, color = '#ff8a5c') {
+    return {
+      draw(ctx) {
+        ctx.save();
+        ctx.strokeStyle = '#5d6b7d';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y - 8);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y - 10, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       },
     };
   }

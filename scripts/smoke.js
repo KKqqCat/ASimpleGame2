@@ -38,7 +38,7 @@ global.document = { getElementById: () => canvasStub, addEventListener: noop };
 
 const root = path.join(__dirname, '..');
 for (const f of ['math.js', 'input.js', 'camera.js', 'sfx.js', 'particles.js',
-                 'stickman.js', 'scene.js', 'wave.js', 'skills.js', 'enemy.js', 'engine.js']) {
+                 'stickman.js', 'scene.js', 'wave.js', 'skills.js', 'enemy.js', 'background.js', 'engine.js']) {
   eval(fs.readFileSync(path.join(root, 'js', f), 'utf8'));
 }
 
