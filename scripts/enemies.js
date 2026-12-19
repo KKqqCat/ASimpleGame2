@@ -92,6 +92,21 @@ for (const side of [-1, 1]) {
   assert.ok(Math.abs(Math.hypot(enemy.x - p.x, enemy.y - p.y) - shield.r - enemy.r) < 0.01);
 }
 
+// 护盾把影怪从平地推过坡脚时，接触点必须用新坡度重新计算。
+{
+  const game = createGame();
+  const p = game.player;
+  p.reset({ x: 504, y: 414 });
+  const enemy = new ASG.Zombie(519, 466, 'guard');
+  const shield = new ASG.EarthShield(p);
+  game.entities = [p, enemy, shield];
+  sim(game, game.step);
+  const floor = game.world.raycastDown(enemy.x, 0, game.world.worldH, 'ground');
+  assert.ok(enemy.x > 520 && enemy.slope < 0);
+  assert.ok(Math.abs(floor.y - enemy.y - enemy.r) < 0.01);
+  assert.ok(Math.abs(Math.hypot(enemy.x - p.x, enemy.y - p.y) - shield.r - enemy.r) < 0.01);
+}
+
 // 土盾能先格挡突进，继而格挡双向震地，格挡后允许立即反击。
 {
   const { game, enemy, p } = duel('boss', 100);

@@ -113,30 +113,35 @@ window.ASG = window.ASG || {};
       this.vx = 0;
     }
 
+    // 将盾心投影到经过 (anchorX, this.y) 的坡面平行线上，求接触圆在该线上的出口。
+    shieldExit(player, shield, anchorX, limit) {
+      const m = this.slope;
+      const base = 1 + m * m;
+      const h = (this.y - player.y + m * (player.x - anchorX)) / base;
+      const center = player.x - m * h;
+      const dx = this.x - center;
+      const half2 = (shield.r + this.r) ** 2 / base - h * h;
+      if (dx * dx >= half2) return null;
+      const gap = Math.sqrt(half2);
+      let side = Math.sign(dx) || -this.facing;
+      const goal = center + side * gap;
+      if (goal < this.r || goal > limit) side = -side;
+      return ASG.math.clamp(center + side * gap, this.r, limit);
+    }
+
     move(dt, engine, shield) {
       const { world, player } = engine;
       const prevX = this.x;
+      const prevSlope = this.slope;
       // 守关者和主角同样受封印阻挡，不能突进到门后无法反击的位置。
       const limit = this.type === 'boss' ? world.finish.x - 2 * this.r : world.worldW - this.r;
       this.x = ASG.math.clamp(this.x + this.vx * dt, this.r, limit);
 
       // 沿地面推到圆外，防止贴脸、踩头或下坡时把影怪压进地面。
-      if (shield) {
-        // 将护盾圆心投影到影怪髋部沿坡移动的直线上，投影点到交点的水平距离即 gap。
-        const m = this.slope;
-        const base = 1 + m * m;
-        const h = (this.y - player.y + m * (player.x - prevX)) / base;
-        const center = player.x - m * h;
-        const dx = this.x - center;
-        const half2 = (shield.r + this.r) ** 2 / base - h * h;
-        if (dx * dx < half2) {
-          const gap = Math.sqrt(half2);
-          let side = Math.sign(dx) || -this.facing;
-          const goal = center + side * gap;
-          if (goal < this.r || goal > limit) side = -side;
-          this.x = ASG.math.clamp(center + side * gap, this.r, limit);
-          this.block(engine, shield);
-        }
+      const exit = shield ? this.shieldExit(player, shield, prevX, limit) : null;
+      if (exit !== null) {
+        this.x = exit;
+        this.block(engine, shield);
       }
 
       // 影怪只沿地面行走。以横移量限定可爬坡高度，可从平台边缘跌落。
@@ -159,6 +164,15 @@ window.ASG = window.ASG || {};
       }
       const { seg } = floor || overlap;
       this.slope = seg && seg.bx !== seg.ax ? (seg.by - seg.ay) / (seg.bx - seg.ax) : 0;
+      // 跨过坡脚或坡顶时，旧切线的交点可能落回盾内。沿新线段校正，保持脚底贴地。
+      if (shield && seg && prevSlope !== this.slope) {
+        const x = this.shieldExit(player, shield, this.x, limit);
+        if (x !== null && x >= seg.ax && x <= seg.bx) {
+          this.y += (x - this.x) * this.slope;
+          this.x = x;
+          if (exit === null) this.block(engine, shield);
+        }
+      }
       this.onGround = true;
       this.vy = 0;
     }
