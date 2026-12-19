@@ -81,10 +81,10 @@ music.update(engine);
 assert.equal(active.size, 0, '未激活，不播放');
 userActivation.hasBeenActive = true;
 const themes = new Set();
-for (const level of [0, 1, 2, 2]) {
+for (const [level, x] of [[0, 100], [1, 100], [2, 100], [2, 1800]]) {
   engine.world = { levelIndex: level };
   engine.elapsed = 0;
-  if (themes.size === 3) engine.player.x = 1800;
+  engine.player.x = x;
   const before = rates.length;
   music.update(engine);
   themes.add(rates.at(-1));

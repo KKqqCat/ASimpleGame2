@@ -2,7 +2,6 @@
   color-scheme: dark;
   --paper: #fff7dc;
   --gold: #ffdc93;
-  --ink: #092237;
   --faint: #b9cdd0;
   --hair: #ffe6af4d;
   --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
@@ -212,6 +211,9 @@ h1 img {
 #inventory b:not(:empty) { background: var(--ink); min-width: 16px; text-align: center; border-radius: 50%; color: #081923; text-shadow: none; }
 #inventory .empty canvas { opacity: .52; }
 #inventory .active { border-color: var(--ink); box-shadow: 0 0 10px -2px var(--ink); }
+#inventory button:enabled { pointer-events: auto; }
+#inventory button:enabled:hover { border-color: var(--ink); }
+
 #equipped { color: var(--equipped); font-size: 13px; margin-top: 9px; letter-spacing: .12em; }
 #journey {
   position: absolute;
@@ -260,7 +262,8 @@ h1 img {
   font-size: clamp(13px, 1.1vw, 18px);
   transition: opacity 1s;
 }
-#shortcuts span { white-space: nowrap; }
+#shortcuts span:not(.pad-guide) { white-space: nowrap; }
+#shortcuts .pad-guide { text-align: center; line-height: 1.7; }
 #shortcuts.fade { opacity: 0; }
 .has-touch #shortcuts { display: none; }
 kbd {
@@ -298,7 +301,7 @@ kbd {
 h2 { font: 700 clamp(26px, 3.4vw, 40px)/1.35 var(--serif); letter-spacing: .22em; padding-left: .22em; margin: 12px 0 24px; }
 #panel p { color: var(--faint); font-size: 14px; line-height: 1.7; }
 #panel .menu-links button { font-size: 15px; }
-#panel .primary { margin-top: 20px; }
+#panel .primary { margin-top: 20px; max-width: 100%; }
 #panel .primary:focus:not(:focus-visible) { outline: none; }
 .result-stats {
   display: grid;
@@ -347,98 +350,12 @@ h2 { font: 700 clamp(26px, 3.4vw, 40px)/1.35 var(--serif); letter-spacing: .22em
 #panel .guide-grid p { margin-top: 12px; }
 .has-touch .keys, body:not(.has-touch) .touch-guide { display: none; }
 
-/* 窄屏、横握和短屏 */
-@media (max-aspect-ratio: 1/1) {
-  #title { left: 50%; top: 43%; --width: min(81vw, 68vh); }
-  [data-state="title"] #shade { background: radial-gradient(ellipse 75% 36% at 50% 46%, #042039a8, transparent); }
-  .brand { font-size: clamp(11px, 2.7vw, 15px); }
-  h1 { margin: 2vh 0 4vh; }
-  .start { width: min(62vw, 275px); height: clamp(49px, 13vw, 65px); }
-}
-@media (max-width: 730px) {
-  #player-info { width: 138px; }
-  #hp { gap: 3px; margin-bottom: 7px; }
-  #equipped { font-size: 11px; }
-  #inventory b { font-size: 10px; }
-  #journey { width: 164px; }
-  #chapter { font-size: 13px; }
-  #track { margin: 9px 0 6px; }
-  .counters { font-size: 12px; }
-  #notice { font-size: 12px; top: calc(var(--top) + 68px); }
-  #tools { gap: 6px; }
-  #panel .menu-links button { font-size: 14px; }
-}
-@media (max-width: 560px) {
-  #tools { flex-direction: column; }
-  [data-state="playing"] #expand { display: none; }
-  [data-state="playing"] #tools { flex-direction: column-reverse; }
-  #journey { left: auto; right: calc(var(--side) + 54px); width: 36vw; transform: none; }
-  #chapter { font-size: min(3.6vw, 14px); letter-spacing: .03em; }
-  #player-info { width: 36vw; }
-  #clock::before { padding: 0 8px; }
-  #notice { top: calc(var(--top) + 98px); }
-  #shortcuts { gap: 8px; font-size: 11px; flex-wrap: wrap; width: 85%; justify-content: center; }
-  #chapter-list, .guide-grid { grid-template-columns: 1fr; gap: 14px; }
-  #chapter-list button { min-height: 100px; overflow: hidden; padding: 13px 0 12px 39%; position: relative; }
-  #chapter-list canvas { position: absolute; width: auto; height: 100%; top: 0; right: 61%; transform: translateX(10%); mask-image: linear-gradient(90deg, #000 80%, transparent); }
-  #chapter-list strong { font-size: 19px; margin: 6px 0; }
-  .result-stats strong { font-size: 14px; }
-  #achievements { font-size: 14px; gap: 14px; }
-  #panel .menu-links { gap: 10px; }
-  #panel .menu-links button { font-size: 13px; }
-  .eyebrow { font-size: 12px; gap: .7em; }
-  .eyebrow::before, .eyebrow::after { width: 1.6em; }
-}
-@media (max-height: 510px) {
-  :root { --top: max(9px, env(safe-area-inset-top)); }
-  #title { top: 40%; left: 30%; }
-  .brand { font-size: 10px; }
-  .start { width: 185px; height: 43px; font-size: 16px; }
-  h1 { margin: 6px 0 12px; }
-  .menu-links { margin-top: 0; }
-  .menu-links button { font-size: 13px; min-height: 38px; }
-  #player-info { width: 136px; }
-  #journey { width: 168px; }
-  #chapter { font-size: 13px; }
-  #track { margin: 7px 0 4px; }
-  #equipped { display: none; }
-  #notice { top: calc(var(--top) + 56px); font-size: 12px; }
-  #shortcuts { font-size: 11px; }
-  #panel { padding-block: 16px 12px; }
-  h2 { margin: 5px 0 12px; font-size: 24px; }
-  .result-stats { padding-block: 9px; margin: 9px 0; }
-  .result-stats strong { font-size: 15px; }
-  #panel .primary { margin-top: 8px; height: 45px; }
-  #chapter-list { margin: 10px auto; }
-  #chapter-list button { padding-bottom: 12px; }
-  #chapter-list canvas { margin-bottom: 7px; }
-  #chapter-list strong { margin: 5px 0; font-size: 18px; }
-  #achievements { margin-bottom: 6px; font-size: 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-  #damage { display: none; }
-}
-
-#inventory button:enabled { pointer-events: auto; }
-#inventory button:enabled:hover { border-color: var(--ink); }
 #route { background: #04172587; padding-bottom: 5px; }
 #map { display: block; width: 100%; }
 .legend { display: flex; gap: 18px; justify-content: center; font-size: 12px; }
 .legend span:nth-child(2) { color: #90dbbf; }
 .legend span:nth-child(3) { color: #ff9784; }
 .legend span:last-child { color: var(--gold); }
-@media (max-height: 530px) and (min-width: 560px) {
-  [data-state="paused"] #panel[data-view="summary"] { width: min(94vw, 820px); }
-  [data-state="paused"] #summary { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; gap: 3%; }
-  [data-state="paused"] #summary .menu-links { gap: 8px; }
-  [data-state="paused"] #summary .menu-links button { font-size: clamp(12px, 1.8vw, 15px); letter-spacing: .04em; }
-  [data-state="paused"] .result-stats strong { font-size: 13px; }
-  [data-state="paused"] #result-note { font-size: 12px; }
-  [data-state="paused"] .menu-links button + button::before { margin-right: 2px; }
-  #summary .primary { max-width: 100%; }
-  .legend { gap: 12px; font-size: 11px; }
-}
 
 #options {
   display: flex;
@@ -485,6 +402,113 @@ h2 { font: 700 clamp(26px, 3.4vw, 40px)/1.35 var(--serif); letter-spacing: .22em
   opacity: 1;
   border-color: #ffad7c;
 }
+
+/* 只在实际使用手柄时显示对应按键，保留可见焦点以便从沙发上导航。 */
+#pad-menu { font-size: 13px; margin-top: 8px; }
+body:not(.using-pad) :is(.pad-guide, #pad-menu),
+body.using-pad :is(.keys, .touch-guide),
+body.using-pad #shortcuts span:not(.pad-guide),
+body.using-pad.has-touch[data-state="playing"] #touch { display: none; }
+.using-pad #shortcuts { display: flex; }
+.using-pad :is(button,input):focus { outline: 2px solid var(--gold); outline-offset: 4px; }
+
+/* 窄屏、横握和短屏 */
+@media (max-aspect-ratio: 1/1) {
+  #title { left: 50%; top: 43%; --width: min(81vw, 68vh); }
+  [data-state="title"] #shade { background: radial-gradient(ellipse 75% 36% at 50% 46%, #042039a8, transparent); }
+  .brand { font-size: clamp(11px, 2.7vw, 15px); }
+  h1 { margin: 2vh 0 4vh; }
+  .start { width: min(62vw, 275px); height: clamp(49px, 13vw, 65px); }
+}
+@media (max-width: 730px) {
+  #player-info { width: 138px; }
+  #hp { gap: 3px; margin-bottom: 7px; }
+  #equipped { font-size: 11px; }
+  #inventory b { font-size: 10px; }
+  #journey { width: 164px; }
+  #chapter { font-size: 13px; }
+  #track { margin: 9px 0 6px; }
+  .counters { font-size: 12px; }
+  #notice { font-size: 12px; top: calc(var(--top) + 68px); }
+  #tools { gap: 6px; }
+  #panel .menu-links button { font-size: 14px; }
+}
+@media (max-width: 560px) {
+  [data-state="playing"] #expand { display: none; }
+  [data-state="playing"] #tools { flex-direction: column-reverse; }
+  #journey { left: auto; right: calc(var(--side) + 54px); width: 36vw; transform: none; }
+  #chapter { font-size: min(3.6vw, 14px); letter-spacing: .03em; }
+  #player-info { width: min(36vw, calc(64vw - 98px)); }
+  #clock::before { padding: 0 8px; }
+  #notice { top: calc(var(--top) + 98px); }
+  #shortcuts { gap: 8px; font-size: 11px; flex-wrap: wrap; width: 85%; justify-content: center; }
+  #chapter-list, .guide-grid { grid-template-columns: 1fr; gap: 14px; }
+  #chapter-list button { min-height: 100px; overflow: hidden; padding: 13px 0 12px 39%; position: relative; }
+  #chapter-list canvas { position: absolute; width: auto; height: 100%; top: 0; right: 61%; transform: translateX(10%); mask-image: linear-gradient(90deg, #000 80%, transparent); }
+  #chapter-list strong { font-size: 19px; margin: 6px 0; }
+  .result-stats strong { font-size: 14px; }
+  #achievements { font-size: 14px; gap: 14px; }
+  #panel .menu-links { gap: 10px; }
+  #panel .menu-links button { font-size: 13px; }
+  .eyebrow { font-size: 12px; gap: .7em; }
+  .eyebrow::before, .eyebrow::after { width: 1.6em; }
+}
+@media (max-height: 510px) {
+  :root { --top: max(9px, env(safe-area-inset-top)); }
+  #title { top: 40%; }
+  .brand { font-size: 10px; }
+  .start { width: 185px; height: 43px; font-size: 16px; }
+  h1 { margin: 6px 0 12px; }
+  .menu-links { margin-top: 0; }
+  .menu-links button { font-size: 13px; min-height: 38px; }
+  #player-info { width: min(36vw, calc(64vw - 98px), 136px); }
+  #journey { width: min(36vw, 168px); }
+  #chapter { font-size: min(3.6vw, 13px); }
+  #track { margin: 7px 0 4px; }
+  #equipped { display: none; }
+  #notice { top: calc(var(--top) + 56px); font-size: 12px; }
+  #shortcuts { font-size: 11px; }
+  #panel { padding-block: 16px 12px; }
+  h2 { margin: 5px 0 12px; font-size: 24px; }
+  .result-stats { padding-block: 9px; margin: 9px 0; }
+  .result-stats strong { font-size: 15px; }
+  #panel .primary { margin-top: 8px; height: 45px; }
+  #chapter-list { margin: 10px auto; }
+  #chapter-list button { padding-bottom: 12px; }
+  #chapter-list canvas { margin-bottom: 7px; }
+  #chapter-list strong { margin: 5px 0; font-size: 18px; }
+  #achievements { margin-bottom: 6px; font-size: 14px; }
+}
+@media (max-height: 630px) and (min-width: 561px) {
+  [data-state="paused"] #panel[data-view="summary"] { width: min(94vw, 820px); }
+  [data-state="paused"] #summary { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; gap: 3%; }
+  [data-state="paused"] #summary .menu-links { gap: 8px; }
+  [data-state="paused"] #summary .menu-links button { font-size: clamp(12px, 1.8vw, 15px); letter-spacing: .04em; }
+  [data-state="paused"] .result-stats strong { font-size: 13px; }
+  [data-state="paused"] #result-note { font-size: 12px; }
+  [data-state="paused"] .menu-links button + button::before { margin-right: 2px; }
+  .legend { gap: 12px; font-size: 11px; }
+}
+
+@media (max-height: 360px) {
+  #panel[data-view="summary"] { padding-block: 11px 8px; }
+  #panel[data-view="summary"] h2 { margin: 2px 0 6px; font-size: 22px; }
+  #summary .result-stats { padding-block: 6px; margin: 7px 0; }
+  #summary #result-note { font-size: 12px; }
+  #summary .primary { height: 40px; }
+}
+@media (max-height: 460px) and (max-width: 560px) {
+  [data-state="paused"] #panel { padding-block: 9px; }
+  [data-state="paused"] .eyebrow { display: none; }
+  [data-state="paused"] #panel h2 { font-size: 18px; margin: 0 0 8px; }
+  [data-state="paused"] #result-note { display: none; }
+  [data-state="paused"] #route { max-width: 270px; margin-inline: auto; }
+  [data-state="paused"] #summary .result-stats { padding-block: 4px; margin: 4px 0; }
+  [data-state="paused"] #summary #options { min-height: 36px; margin-top: 0; }
+  [data-state="paused"] #options label { min-height: 34px; }
+  [data-state="paused"] #summary .primary { margin-top: 3px; }
+  [data-state="paused"] .legend { font-size: 11px; }
+}
 @media (max-height: 530px), (max-width: 560px) {
   #options { margin-top: 6px; font-size: 13px; gap: 18px; }
   #chapter-list .badges { margin-top: 8px; gap: 4px; }
@@ -501,4 +525,9 @@ h2 { font: 700 clamp(26px, 3.4vw, 40px)/1.35 var(--serif); letter-spacing: .22em
   #panel .guide-grid p { margin-top: 7px; }
   .keys { font-size: 13px; gap: 3px; }
   #panel[data-view="chapters"] .eyebrow { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  #damage { display: none; }
 }

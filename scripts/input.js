@@ -66,6 +66,9 @@ assert.ok(!input.pressed('jump'));
 window.closest = selector => selector.includes('input');
 assert.ok(!key('keydown', 'ArrowUp'));
 assert.ok(!input.pressed('jump'));
+window.closest = selector => selector.includes('dialog');
+assert.ok(!key('keydown', 'ArrowUp'));
+assert.ok(!input.pressed('jump'));
 delete window.closest;
 
 // 暂停、失焦或切到后台清掉按住状态与未消费的按下沿，也不响应系统自动重复。

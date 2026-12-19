@@ -74,6 +74,7 @@ ASG.Engine = class {
   advance(seconds) {
     // 限制单次追帧量，后台恢复时不追算整段离开时间。
     this.acc += Math.min(seconds, 0.1);
+    const advanced = this.acc + 1e-10 >= this.step;
     // 144 Hz 等非整数分频在整秒边界会留下一个极小的负舍入误差。
     while (this.acc + 1e-10 >= this.step) {
       this.acc = Math.max(0, this.acc - this.step);
@@ -81,24 +82,31 @@ ASG.Engine = class {
       // 高刷新屏上没有物理步的帧仍要保留短按。低刷新屏一次按键仅消费一次。
       this.input.endFrame();
     }
+    return advanced;
   }
 
   start() {
     if (this.rafId != null) return;
-    let previous, frames = 0, duration = 0;
+    let previous, lastPaint = -Infinity, frames = 0, duration = 0;
     const frame = now => {
+      this.rafId = requestAnimationFrame(frame);
       const dt = previous == null ? 0 : (now - previous) / 1000;
       previous = now;
-      this.advance(dt);
-      if (this.state !== 'paused' || this.needsRender) this.render();
+      this.beforeFrame?.();
+      const advanced = this.state !== 'paused' && this.advance(dt);
+      // 不重复绘制相同物理状态。菜单只更新环境动画，限制在约 30 帧。
+      const animate = this.state === 'playing' || now - lastPaint >= 32;
+      if (this.needsRender || (advanced && animate)) {
+        this.render();
+        lastPaint = now;
+        frames++;
+      }
       this.onFrame?.();
       duration += dt;
-      frames++;
       if (duration >= 0.5) {
         this.fps = Math.round(frames / duration);
         duration = frames = 0;
       }
-      this.rafId = requestAnimationFrame(frame);
     };
     this.rafId = requestAnimationFrame(frame);
   }
@@ -221,6 +229,7 @@ ASG.Engine = class {
     });
     if (p.hp > 0) this.sfx.hurt();
     else {
+      p.finish(false);
       this.sfx.death();
       this.setState('lost');
     }
@@ -310,15 +319,14 @@ ASG.Engine = class {
       }
     }
     this.player.draw(ctx, this);
-    if (!world.title) {
+    if (this.state === 'playing' || this.state === 'paused') {
       for (const e of this.entities) {
         if (e === this.player || e instanceof ASG.Spirit || e instanceof ASG.Zombie) continue;
-        if ((this.win || this.state === 'lost') && e instanceof ASG.Melee) continue;
         e.draw?.(ctx, this);
       }
     }
     this.particles.draw(ctx);
-    if (this.debug) this.drawDebug(ctx);
+    if (this.debug && !world.title) this.drawDebug(ctx);
     camera.restore(ctx);
   }
 

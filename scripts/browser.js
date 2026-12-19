@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// 可选 Chromium 集成测试。通过 Playwright 在内存中提供本站文件，无需启动服务器。
+// 可选的跨浏览器集成测试。通过 Playwright 在内存中提供本站文件，无需启动服务器。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -60,6 +60,8 @@ async function menus(browser) {
   await page.keyboard.press('Escape');
   await page.click('#title [data-action="help"]');
   assert.equal(await page.locator('#spell-list li').count(), 5);
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await page.evaluate(() => !ASG.Input.pressed('jump')));
   await page.keyboard.press('Enter');
   assert.ok(!await page.locator('#panel').isVisible());
   await page.focus('.start');
@@ -79,6 +81,9 @@ async function menus(browser) {
   await page.keyboard.press('Escape');
   await state(page, 'paused');
   assert.ok(await page.locator('#map').isVisible());
+  await page.evaluate(() => document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { code: 'Escape', bubbles: true, repeat: true, cancelable: true })));
+  await state(page, 'paused');
   await page.click('#music');
   await page.click('#ghost');
   await page.click('#summary [data-action=help]');
@@ -166,10 +171,16 @@ async function touch(browser) {
   const page = await open(browser, { mobile: true });
   const cdp = target === 'chromium' ? await page.context().newCDPSession(page) : null;
   const dispatch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
-  await page.tap('.start');
-  for (const [width, height] of [[320, 568], [390, 844], [568, 320], [844, 390], [1024, 768]]) {
+  const sizes = [[320, 480], [320, 568], [390, 844], [480, 320], [568, 320], [844, 390], [1024, 768]];
+  for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
+    const title = await page.locator('h1').boundingBox();
+    assert.ok(title.x >= 0 && title.x + title.width <= width);
+    await page.tap('.start');
     await page.evaluate(() => window.advance(.02));
+    const hud = await page.locator('#player-info').boundingBox();
+    const journey = await page.locator('#journey').boundingBox();
+    assert.ok(hud.x + hud.width <= journey.x, '生命与进度栏不重叠');
     const points = await page.locator('#touch button').evaluateAll(buttons => buttons.map((b, i) => {
       const rect = b.getBoundingClientRect();
       return { key: b.dataset.act, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2,
@@ -193,11 +204,65 @@ async function touch(browser) {
     assert.equal(await page.locator('#touch .is-down').count(), 0);
     await page.tap('#pause');
     await state(page, 'paused');
+    assert.ok(await page.locator('#panel').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.tap('[data-action=retry]');
     await state(page, 'playing');
+    await page.tap('#pause');
+    await page.tap('#summary [data-action=home]');
+    await state(page, 'title');
   }
   await page.close();
-  console.log('✓ 五种触屏尺寸的' + (cdp ? '三指输入、中断清理' : '轻触跳跃') + '、暂停和重开');
+  console.log('✓ ' + sizes.length + ' 种触屏布局、' + (cdp ? '三指输入、中断清理' : '轻触跳跃') + '、暂停和重开');
+}
+
+// 无需物理手柄。使用标准映射的轴与按钮快照，覆盖页面焦点、长按与拔出。
+async function gamepad(browser) {
+  const page = await open(browser);
+  const result = await page.evaluate(() => {
+    const g = window.__ASG_engine;
+    const pad = { mapping: 'standard', connected: true, index: 0 };
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
+    window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad }));
+    const poll = (buttons = [], axis = 0) => {
+      pad.buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: buttons.includes(i) }));
+      pad.axes = [axis, 0];
+      g.beforeFrame();
+      g.advance(g.step);
+    };
+    const press = n => { poll([n]); poll(); };
+    press(15);                  // 标题右移至章节选择
+    press(0);
+    const chapterOpen = document.getElementById('panel').open;
+    press(1);                  // 退回标题
+    press(14);
+    press(0);
+    const started = g.state === 'playing' && g.player.onGround;
+    poll([2], 0.6);
+    for (let i = 0; i < 120; i++) poll([2], 0.38);
+    const run = g.player.vx > 0 && !!g.player.swing && g.collected === 2;
+    poll([], 0.2);
+    const centered = !g.input.isDown('right');
+    press(5);
+    const equip = g.currentSpirit;
+    press(3);
+    const cast = g.spiritCounts.wood === 0 && g.spiritCounts.gold === 1;
+    press(9);
+    const paused = g.state === 'paused';
+    press(1);
+    const resumed = g.state === 'playing';
+    for (let i = 0; i < 45; i++) poll();
+    press(0);
+    const jumped = g.player.vy < 0;
+    poll([], -0.9);
+    pad.connected = false;
+    poll();
+    return { chapterOpen, started, run, centered, equip, cast, paused, resumed, jumped,
+      unplugged: g.state === 'paused' && !g.input.isDown('left') };
+  });
+  assert.deepEqual(result, { chapterOpen: true, started: true, run: true, centered: true,
+    equip: 'wood', cast: true, paused: true, resumed: true, jumped: true, unplugged: true });
+  await page.close();
+  console.log('✓ 模拟标准手柄导航、摇杆回中、招式、暂停和断开');
 }
 
 async function demo(browser) {
@@ -223,6 +288,7 @@ async function demo(browser) {
     await menus(browser);
     await campaign(browser);
     await touch(browser);
+    await gamepad(browser);
     await demo(browser);
     assert.deepEqual(errors, []);
   } finally {

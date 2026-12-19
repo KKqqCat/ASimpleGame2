@@ -78,7 +78,7 @@ window.ASG = window.ASG || {};
     notice(game) {
       const { x } = game.player;
       const distance = game.world.finish.x - x;
-      const touch = ASG.Touch.active;
+      const touch = ASG.Touch.active || document.body.classList.contains('using-pad');
       if (game.demoInput) return touch ? '演示中 · 暂停后可重新挑战' : '演示中 · 按 R 亲自挑战';
       if (game.ringFlash > 0) return '灵气不足，可挥剑迎敌';
       if (game.bossAlive && distance < 860) {

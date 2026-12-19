@@ -94,6 +94,7 @@ window.ASG = window.ASG || {};
     }
 
     shortcut(e) {
+      if (e.repeat && e.code === 'Escape' && this.dialog.open) e.preventDefault();
       if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
       const state = this.engine.state;
       const key = e.code;
@@ -106,7 +107,10 @@ window.ASG = window.ASG || {};
         } else if (state === 'paused' && this.view === 'summary') this.action('continue');
         return;
       }
-      if (key === 'KeyR' && this.dialog.open && this.view === 'summary') return this.action('retry');
+      if (key === 'KeyR' && this.dialog.open && this.view === 'summary') {
+        e.preventDefault();
+        return this.action('retry');
+      }
       if (state !== 'title' || this.dialog.open || e.target.closest?.('button')) return;
       if (['Enter', 'NumpadEnter', 'Space'].includes(key)) {
         e.preventDefault();

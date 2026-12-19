@@ -57,27 +57,29 @@ ASG.Stickman = class {
     this.meleeBuf = this.combo = this.comboT = 0;
   }
 
-  finish() {
-    if (this.win) return;
-    this.win = true;
-    this.state = 'win';
+  finish(victory = true) {
+    if (this.win || this.state === 'lost') return;
+    this.win = victory;
+    this.state = victory ? 'win' : 'lost';
     this.stopMelee();
     this.attackT = this.invuln = this.landT = 0;
     this.vx = this.jumpBuf = this.coyote = 0;
     this.vy = Math.max(0, this.vy);
-    this.emit('win');
+    if (victory) this.emit('win');
   }
 
   // 结算时停用输入与战斗。空中冲线后自然落地，避免角色悬在半空。
   idle(dt, world) {
     this.time += dt;
-    if (this.win && !this.onGround && world) {
+    const lost = this.state === 'lost';
+    if ((this.win || lost) && !this.onGround && world) {
       this.vy = Math.min(this.physics.maxFall, this.vy + this.physics.gravity * dt);
       this.collide(dt, world);
       this.trackShadow(world);
     }
-    this.leanVis *= Math.exp(-dt * 12);
-    this.hipLift += (-4 - this.hipLift) * Math.min(1, dt * 10);
+    const kneel = lost && this.onGround;
+    this.leanVis = ASG.math.lerp(this.leanVis, kneel ? 0.38 : 0, 1 - Math.exp(-dt * 12));
+    this.hipLift = ASG.math.lerp(this.hipLift, kneel ? 6 : -4, Math.min(1, dt * 10));
     this.updateScarf(dt);
   }
 
@@ -190,7 +192,7 @@ ASG.Stickman = class {
     this.vy = 0;
     const seg = floor.seg;
     if (seg && seg.ax !== seg.bx) this.slope = (seg.by - seg.ay) / (seg.bx - seg.ax);
-    if (!this.win && impact > 340) {
+    if (!this.win && this.hp > 0 && impact > 340) {
       this.landT = 0.12;
       this.emit('land', { impact });
     }
@@ -302,6 +304,12 @@ ASG.Stickman = class {
       }
       case 'win':
         h1 = { x: 5 + Math.sin(this.time * 6) * 2.5, y: -23 + Math.sin(this.time * 8) * 1.5 + hipY };
+        break;
+      case 'lost':
+        f1.x = 11;
+        f2.x = -6;
+        h1 = { x: 13, y: 3 };
+        h2 = { x: 5, y: 4 };
         break;
     }
     if (this.onGround) {

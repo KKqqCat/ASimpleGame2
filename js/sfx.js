@@ -14,6 +14,7 @@ ASG.Sfx = {
     try {
       if (!this.ctx || this.ctx.state === 'closed') {
         this.ctx = new AC();
+        this.lastSwing = -1;
         this.master = null;
         this.noiseBuffer = null;
       }
@@ -48,10 +49,10 @@ ASG.Sfx = {
   toggle() { return this.setMuted(!this.muted); },
 
   // 采用短起音避免波形在零点以外突然开启，引入爆音。
-  play(source, output, time, dur, vol) {
+  play(source, output, time, dur, vol, attack = 0.006) {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0, time);
-    gain.gain.linearRampToValueAtTime(vol, time + Math.min(0.006, dur / 4));
+    gain.gain.linearRampToValueAtTime(vol, time + Math.min(attack, dur / 3));
     gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
     output.connect(gain);
     gain.connect(this.master);
@@ -71,7 +72,7 @@ ASG.Sfx = {
   },
 
   // 共享一小段噪声，通过带通滤波器扫频，模拟风刃、碎冰、碰撞等瞬态声音。
-  sweep(f0, f1, dur, vol, delay = 0) {
+  sweep(f0, f1, dur, vol, delay = 0, attack) {
     const ctx = this.ctx;
     if (this.muted || !this.master || ctx.state !== 'running') return;
     if (!this.noiseBuffer) {
@@ -87,17 +88,17 @@ ASG.Sfx = {
     filter.frequency.setValueAtTime(f0, at);
     filter.frequency.exponentialRampToValueAtTime(f1, at + dur);
     noise.connect(filter);
-    this.play(noise, filter, at, dur, vol);
+    this.play(noise, filter, at, dur, vol, attack);
   },
 
-  jump() { this.tone(275, 620, 0.22, 'triangle', 0.095); },
+  jump() { this.tone(293, 523, 0.24, 'sine', 0.064); },
   land() {
     this.sweep(660, 180, 0.11, 0.16);
     this.tone(145, 62, 0.13, 'sine', 0.1);
   },
   coin() {
-    this.tone(880, 880, 0.28, 'sine', 0.07);
-    this.tone(1318, 1318, 0.36, 'sine', 0.055, 0.06);
+    this.tone(880, 880, 0.4, 'sine', 0.051);
+    this.tone(1318, 1318, 0.52, 'sine', 0.036, 0.06);
   },
   win() {
     [587, 740, 880, 988, 1175].forEach((f, i) => {
@@ -108,8 +109,15 @@ ASG.Sfx = {
   denied() { this.tone(168, 105, 0.18, 'triangle', 0.1); },
   switch_() { this.tone(587, 880, 0.12, 'sine', 0.065); },
   melee() {
-    this.sweep(3400, 550, 0.19, 0.21);
-    this.tone(670, 180, 0.14, 'triangle', 0.06);
+    if (this.muted || this.ctx?.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    // 连斩正劈与反撩分别向下、向上扫频，久按时逐渐收轻，留出命中和预警的空间。
+    this.swing = now - this.lastSwing < 0.43 ? this.swing + 1 : 0;
+    this.lastSwing = now;
+    const up = this.swing % 2;
+    const strength = Math.max(0.28, 1 - this.swing * 0.29);
+    this.sweep(up ? 810 : 2380, up ? 2700 : 460, 0.23, 0.125 * strength, 0, 0.052);
+    this.tone(up ? 260 : 495, up ? 590 : 148, 0.17, 'triangle', 0.022 * strength);
   },
   wave() {
     this.tone(370, 740, 0.4, 'triangle', 0.1);

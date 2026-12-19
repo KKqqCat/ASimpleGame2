@@ -81,6 +81,8 @@ for (let index = 0; index < ASG.Levels.length; index++) {
   sim(g, 1);
   assert.equal(g.state, 'lost');
   assert.equal(player.hp, 0);
+  assert.equal(player.state, 'lost');
+  assert.ok(player.onGround && !player.swing && !player.attackT);
   assert.equal(g.elapsed, g.step);
   g.reset();
   checkFresh(g);

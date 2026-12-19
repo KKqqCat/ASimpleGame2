@@ -5,6 +5,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const input = engine.input;
 
   const ui = new ASG.UI(engine, new ASG.Progress());
+  const controller = new ASG.Controller(engine, ui);
+  engine.beforeFrame = () => controller.poll();
   engine.onFrame = () => {
     ASG.Music.update(engine);
     ui.hud.update(engine);
@@ -25,6 +27,10 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('keydown', unlock, true);
   window.addEventListener('pointerup', unlock, true);
   window.addEventListener('resize', () => engine.resize());
+  window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener?.('change', event => {
+    engine.reducedMotion = engine.particles.reducedMotion = event.matches;
+    engine.needsRender = true;
+  });
   const pause = () => {
     ASG.Music.stop();
     if (engine.state === 'playing') engine.setState('paused');

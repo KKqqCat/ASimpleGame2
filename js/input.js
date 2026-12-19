@@ -15,7 +15,7 @@ ASG.Input = {
     window.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target;
-      if (target?.isContentEditable || target?.closest?.('input, textarea, select')) return;
+      if (target?.isContentEditable || target?.closest?.('dialog, input, textarea, select')) return;
       // 给菜单按钮保留原生键盘激活行为，避免空格同时触发跳跃。
       if (['Enter', 'NumpadEnter', 'Space'].includes(e.code) &&
           target?.closest?.('button, a[href], [role="button"]')) return;
