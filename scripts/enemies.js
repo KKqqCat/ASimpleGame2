@@ -74,6 +74,24 @@ for (const side of [-1, 1]) {
   assert.ok(shield.flash > 0 && p.hp === p.maxHp);
 }
 
+// 在空中开盾时，影怪需沿山坡推出去，不能先水平推开又因上坡嵌回盾内。
+{
+  const game = createGame();
+  const p = game.player;
+  const ramp = game.world.segments.find(s => s.kind === 'ground' && s.ay > s.by);
+  const x = (ramp.ax + ramp.bx) / 2;
+  const floor = (ramp.ay + ramp.by) / 2;
+  const enemy = new ASG.Zombie(x, floor - ASG.Zombie.radius());
+  p.reset({ x: x - 10, y: floor - p.r - 35 });
+  game.entities = [p, enemy];
+  sim(game, game.step);
+  const shield = new ASG.EarthShield(p);
+  game.addEntity(shield);
+  sim(game, game.step);
+  assert.ok(enemy.onGround && shield.flash > 0);
+  assert.ok(Math.abs(Math.hypot(enemy.x - p.x, enemy.y - p.y) - shield.r - enemy.r) < 0.01);
+}
+
 // 土盾能先格挡突进，继而格挡双向震地，格挡后允许立即反击。
 {
   const { game, enemy, p } = duel('boss', 100);

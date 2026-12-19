@@ -7,12 +7,7 @@ window.ASG = window.ASG || {};
     if (node.textContent !== text) node.textContent = text;
   };
   const chapterName = i => '第' + ['一', '二', '三'][i] + '章';
-  const clock = seconds => {
-    const pad = n => String(n).padStart(2, '0');
-    seconds += 1e-8;
-    return pad(Math.floor(seconds / 60)) + ':' + pad(Math.floor(seconds % 60));
-  };
-  const bestTime = seconds => clock(seconds) + '.' + Math.floor(seconds * 10 + 1e-8) % 10;
+  const bestTime = seconds => ASG.Hud.clock(seconds, true);
 
   ASG.UI = class {
     constructor(engine, progress) {
@@ -20,7 +15,7 @@ window.ASG = window.ASG || {};
       this.progress = progress;
       this.dialog = byId('panel');
       this.views = ['guide', 'chapters', 'summary'];
-      this.setupSpirits();
+      this.hud = new ASG.Hud();
       this.syncSound();
       this.syncFullscreen();
       document.addEventListener('fullscreenchange', () => this.syncFullscreen());
@@ -34,32 +29,13 @@ window.ASG = window.ASG || {};
       });
       window.addEventListener('keydown', e => this.shortcut(e));
       engine.onStateChange = state => this.enter(state);
-      engine.onFrame = () => this.updateHUD();
-    }
-
-    setupSpirits() {
-      this.slots = ASG.Spirit.order.map(key => {
-        const name = ASG.Spirit.names[key];
-        const spell = ASG.Spells[key];
-        const slot = document.createElement('div');
-        slot.style.setProperty('--ink', ASG.Spirit.colors[key]);
-        slot.title = name + ' · ' + spell.name;
-        const glyph = document.createElement('canvas');
-        glyph.width = glyph.height = 48;
-        const ctx = glyph.getContext('2d');
-        ctx.translate(24, 24);
-        ASG.Spirit.drawGlyph(ctx, key, 20);
-        const count = document.createElement('b');
-        slot.append(glyph, count);
-        byId('inventory').append(slot);
-        const item = document.createElement('li');
-        const label = document.createElement('strong');
-        label.style.color = ASG.Spirit.colors[key];
-        label.textContent = name + ' · ' + spell.name;
-        item.append(label, spell.hint);
-        byId('spell-list').append(item);
-        return { key, slot, count };
+      try { engine.showGhost = window.localStorage.getItem('stickline.showGhost') !== '0'; } catch {}
+      byId('ghost').addEventListener('change', event => {
+        engine.ghost.enabled = engine.showGhost = event.target.checked;
+        engine.needsRender = true;
+        try { window.localStorage.setItem('stickline.showGhost', engine.showGhost ? '1' : '0'); } catch {}
       });
+      byId('music').addEventListener('change', () => ASG.Music.toggle());
     }
 
     syncSound() {
@@ -83,6 +59,13 @@ window.ASG = window.ASG || {};
     action(action, button) {
       const game = this.engine;
       switch (action) {
+        case 'equip': {
+          const key = 'equip-' + button.dataset.key;
+          game.input.setVirtual(key, true, 'inventory');
+          game.input.setVirtual(key, false, 'inventory');
+          button.blur();
+          break;
+        }
         case 'sound':
           game.sfx.toggle();
           this.syncSound();
@@ -146,7 +129,7 @@ window.ASG = window.ASG || {};
         } else {
           game.canvas.focus({ preventScroll: true });
           write(byId('chapter'), chapterName(game.world.levelIndex) + '　' + game.world.name);
-          this.updateHUD();
+          this.hud.update(game);
         }
         return;
       }
@@ -185,11 +168,19 @@ window.ASG = window.ASG || {};
       write(byId('result-spirits'), game.collected + ' / ' + game.spiritTotal);
       write(byId('result-kills'), game.kills + ' / ' + game.world.enemies.length);
       write(byId('result-score'), String(game.score));
+      byId('route').hidden = !paused;
+      byId('options').hidden = !paused;
+      if (paused) {
+        ASG.Hud.drawMap(game);
+        byId('music').checked = ASG.Music.enabled;
+        byId('ghost').checked = game.showGhost;
+      }
       byId('achievements').hidden = !game.win;
       const earned = [true, game.collected === game.spiritTotal, game.kills === game.world.enemies.length];
       [...byId('achievements').children].forEach((badge, i) => badge.classList.toggle('earned', earned[i]));
       let note = game.bossAlive ? '击败暮影君，解除山门封印。' : '穿过右侧山门即可过关。';
       if (lost) note = game.bossAlive ? '红光蓄满前跳起或施放土盾，趁收招时反击。' : '按住挥剑可连续出招，不消耗灵气。';
+      if (paused && game.ghost.available) note = '本章最快　' + bestTime(game.ghost.best.time) + '　·　青色残影标记最佳路线';
       if (game.demoInput) note = '演示模式不计入通关成绩。';
       else if (game.win) note = '最佳用时　' + bestTime(this.progress.records[index].time) +
         (this.progress.persistent ? '' : '　进度仅保留至本页关闭');
@@ -215,7 +206,14 @@ window.ASG = window.ASG || {};
           ASG.Background.draw(ctx, { x: 0, y: 0 }, 980, 600, 0, i);
           const name = document.createElement('strong');
           name.textContent = level.name;
-          button.append(canvas, chapterName(i), name, document.createElement('span'));
+          const badges = document.createElement('div');
+          badges.className = 'badges';
+          for (const title of ['通关', '全收集', '全歼']) {
+            const label = document.createElement('span');
+            label.textContent = title;
+            badges.append(label);
+          }
+          button.append(canvas, chapterName(i), name, document.createElement('span'), badges);
           list.append(button);
         });
       }
@@ -223,50 +221,19 @@ window.ASG = window.ASG || {};
         const entry = this.progress.records[i];
         button.disabled = !this.progress.unlocked(i);
         let info = button.disabled ? '通过上一章解锁' : '开始挑战';
-        if (entry) info = bestTime(entry.time) + '　' + (1 + Number(entry.spirits) + Number(entry.enemies)) + ' / 3 印';
-        write(button.lastChild, info);
+        if (entry) info = '最佳 ' + bestTime(entry.time);
+        write(button.querySelector('span'), info);
+        const badges = button.querySelector('.badges');
+        badges.hidden = !this.progress.records.some(Boolean);
+        const earned = [!!entry, entry?.spirits, entry?.enemies];
+        [...badges.children].forEach((badge, n) => {
+          badge.classList.toggle('earned', !!earned[n]);
+          badge.setAttribute('aria-label', badge.textContent + (earned[n] ? '已获得' : '未获得'));
+        });
       });
       write(byId('save-note'), '通关、全收集、全歼各得一印，可分次达成。' +
         (this.progress.persistent ? '' : ' 当前浏览器无法保存进度。'));
       this.show('chapters', '三境行旅', '章节选择');
-    }
-
-    updateHUD() {
-      const g = this.engine;
-      if (g.state !== 'playing') return;
-      const hp = byId('hp');
-      if (Number(hp.getAttribute('aria-valuenow')) !== g.player.hp) {
-        hp.setAttribute('aria-valuenow', g.player.hp);
-        hp.querySelectorAll('i').forEach((piece, i) => piece.classList.toggle('empty', i * 25 >= g.player.hp));
-      }
-      const { spawn, finish } = g.world;
-      const progress = ASG.math.clamp((g.player.x - spawn.x) / (finish.x - spawn.x), 0, 1);
-      byId('distance').style.width = (progress * 100).toFixed(1) + '%';
-      write(byId('clock'), clock(g.elapsed));
-      write(byId('collected'), g.collected + ' / ' + g.spiritTotal);
-      for (const { key, slot, count } of this.slots) {
-        const n = g.spiritCounts[key];
-        slot.classList.toggle('active', key === g.currentSpirit && !!n);
-        slot.classList.toggle('empty', !n);
-        write(count, String(n || ''));
-      }
-      const equipped = g.spiritCounts[g.currentSpirit] ? g.currentSpirit : null;
-      if (equipped !== this.equipped) {
-        this.equipped = equipped;
-        document.body.style.setProperty('--equipped', ASG.Spirit.colors[equipped] || '#a8dfdd');
-        write(byId('equipped'), equipped ? ASG.Spirit.names[equipped] + ' · ' + ASG.Spells[equipped].name : '未持灵气');
-      }
-      let notice = '';
-      if (g.bossAlive && g.player.x >= finish.x - 860) {
-        const boss = g.entities.find(e => e.type === 'boss');
-        notice = g.player.x > finish.x - 150 && g.player.x - boss.x > 52 ?
-          '← 回身迎战暮影君' : '击败暮影君，解除封印';
-      } else if (g.demoInput) notice = '演示中 · 按 R 亲自挑战';
-      else if (g.ringFlash > 0) notice = '灵气不足，可挥剑迎敌';
-      else if (g.elapsed < 3) notice = g.bossAlive ? '向右前行，击败暮影君' : '向右前行，穿过山门';
-      write(byId('notice'), notice);
-      byId('damage').style.opacity = g.damageFlash / 0.3;
-      byId('shortcuts').classList.toggle('fade', g.elapsed > 9 || g.debug);
     }
   };
 })();

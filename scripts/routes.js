@@ -26,7 +26,7 @@ function checkPlatforms(world, radius) {
   return platforms;
 }
 
-function replay(index, offset) {
+function replay(index, offset = 0, onInput) {
   const engine = createGame(index);
   const { player, world, step } = engine;
   const platforms = checkPlatforms(world, player.r);
@@ -67,6 +67,7 @@ function replay(index, offset) {
         switchAt = engine.time + 0.3;
       }
     }
+    onInput?.(tick, held, pressed);
     sim(engine, step, held, pressed);
     if (player.onGround) {
       const floor = world.raycastDown(player.x, player.y + player.r - 1, 3);
@@ -79,12 +80,16 @@ function replay(index, offset) {
   assert.equal(engine.collected, world.spirits.length, label + ' 收集计数不符');
   assert.deepEqual(world.spirits.filter(s => !s.taken).map(s => s.x), [], label + ' 遗漏灵气');
   assert.deepEqual(platforms.filter(s => !visited.has(s)).map(s => s.ax), [], label + ' 未登上平台');
-  if (!offset) console.log('✓ ' + world.name + '  ' + visited.size + ' 个平台  ' +
+  if (!offset && !onInput) console.log('✓ ' + world.name + '  ' + visited.size + ' 个平台  ' +
     engine.collected + ' 枚灵气  ' + engine.kills + ' 名敌人  ' + engine.elapsed.toFixed(2) + ' 秒');
 }
 
-assert.equal(jumps.length, ASG.Levels.length, '每个关卡都需要一条通关路线');
-for (let i = 0; i < ASG.Levels.length; i++) {
-  // 提前和延迟约 60ms，验证路线不要求逐帧精确操作。
-  for (const offset of [0, -16, 16]) replay(i, offset);
+if (require.main === module) {
+  assert.equal(jumps.length, ASG.Levels.length, '每个关卡都需要一条通关路线');
+  for (let i = 0; i < ASG.Levels.length; i++) {
+    // 提前和延迟约 60ms，验证路线不要求逐帧精确操作。
+    for (const offset of [0, -16, 16]) replay(i, offset);
+  }
 }
+
+module.exports = replay;

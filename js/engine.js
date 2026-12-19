@@ -15,6 +15,7 @@ ASG.Engine = class {
     this.step = 1 / 120;
     this.acc = this.fps = 0;
     this.debug = false;
+    this.showGhost = true;
     this.state = 'playing';
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this.particles.reducedMotion = this.reducedMotion;
@@ -54,6 +55,7 @@ ASG.Engine = class {
     // 每次从关卡定义恢复完整队列，已被移除的敌人也能重生。旧技能随旧队列一起释放。
     this.entities = [player, ...world.spirits];
     for (const { x, y, type } of world.enemies) this.addEntity(new ASG.Zombie(x, y, type));
+    this.ghost = new ASG.Ghost(this, this.showGhost);
     this.camera.follow(player, world);
     this.setState(state);
   }
@@ -123,6 +125,13 @@ ASG.Engine = class {
     this.demoInput?.(this.input, this.player.x);
     if (this.input.pressed('debug')) this.debug = !this.debug;
     if (this.input.pressed('switch')) this.switchSpirit();
+    for (const key of ASG.Spirit.order) {
+      if (this.input.pressed('equip-' + key) && this.spiritCounts[key] && key !== this.currentSpirit) {
+        this.currentSpirit = key;
+        this.sfx.switch_();
+        break;
+      }
+    }
     this.elapsed += dt;
 
     // 先移动玩家，再处理当步产生的攻击和护盾，最后才判定敌人接触伤害。
@@ -143,9 +152,11 @@ ASG.Engine = class {
     for (let i = this.entities.length - 1; i >= 0; i--) {
       if (this.entities[i].dead) this.entities.splice(i, 1);
     }
+    this.ghost?.step(this);
     this.camera.follow(this.player, this.world, dt);
     if (this.player.x >= this.world.finish.x - 10 && !this.bossAlive) {
       this.player.finish();
+      this.ghost?.commit(this);
       this.setState('won');
     }
   }
@@ -293,6 +304,7 @@ ASG.Engine = class {
     world.draw(ctx, camera);
     for (const draw of this.drawers) draw(ctx, this);
     if (!world.title) {
+      this.ghost?.draw(ctx, this);
       for (const e of this.entities) {
         if (e instanceof ASG.Spirit || e instanceof ASG.Zombie) e.draw(ctx, this);
       }

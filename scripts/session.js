@@ -38,6 +38,12 @@ for (let index = 0; index < ASG.Levels.length; index++) {
   g.setState('playing');
   sim(g, 1, { right: true });
   assert.equal(g.collected, 2);
+  const other = ASG.Spirit.order.find(key => key !== g.currentSpirit && g.spiritCounts[key]);
+  sim(g, g.step, {}, { ['equip-' + other]: true });
+  assert.equal(g.currentSpirit, other, '可以直接选择已拾取的灵气');
+  sim(g, g.step, {}, { 'equip-fire': true });
+  assert.equal(g.currentSpirit, other, '无法选中空槽');
+  sim(g, g.step, {}, { 'equip-gold': true }); // 第二关的另一枚是护盾，此处验证无盾受伤。
   const available = g.spiritGot;
   sim(g, g.step, {}, { attack: true });
   assert.equal(g.spiritGot, available - 1);

@@ -4,7 +4,11 @@ window.addEventListener('DOMContentLoaded', () => {
   const engine = new ASG.Engine(document.getElementById('game'));
   const input = engine.input;
 
-  new ASG.UI(engine, new ASG.Progress());
+  const ui = new ASG.UI(engine, new ASG.Progress());
+  engine.onFrame = () => {
+    ASG.Music.update(engine);
+    ui.hud.update(engine);
+  };
   input.init();
   input.bind('left', 'ArrowLeft', 'KeyA');
   input.bind('right', 'ArrowRight', 'KeyD');
@@ -14,13 +18,15 @@ window.addEventListener('DOMContentLoaded', () => {
   input.bind('attack', 'KeyJ');
   input.bind('switch', 'KeyX');
   input.bind('melee', 'KeyH');
+  ASG.Spirit.order.forEach((key, i) => input.bind('equip-' + key, 'Digit' + (i + 1), 'Numpad' + (i + 1)));
   ASG.Touch.init(document.getElementById('touch'), engine);
 
-  const unlock = () => engine.sfx.ensure();
+  const unlock = e => { if (e.isTrusted) engine.sfx.ensure(); };
   window.addEventListener('keydown', unlock, true);
   window.addEventListener('pointerup', unlock, true);
   window.addEventListener('resize', () => engine.resize());
   const pause = () => {
+    ASG.Music.stop();
     if (engine.state === 'playing') engine.setState('paused');
   };
   window.addEventListener('blur', pause);

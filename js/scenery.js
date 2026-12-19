@@ -3,7 +3,7 @@
 window.ASG = window.ASG || {};
 
 (() => {
-  const { random, circle, gradient, glow, shape, paintLayer, resolution } = ASG.Landscape;
+  const { random, circle, gradient, glow, shape, Layer, resolution } = ASG.Landscape;
   const styles = [
     {
       shadow: '#06121e', bark: '#0b2130', ridge: '#123447', stone: '#23505a',
@@ -384,7 +384,7 @@ window.ASG = window.ASG || {};
 
   function trail(ctx, world, p, bottom) {
     const ground = world.segments.filter(s => s.kind === 'ground');
-    const level = world.levelIndex || 0;
+    const level = styles[world.levelIndex] ? world.levelIndex : 0;
     const yAt = x => {
       const s = ground.find(g => x >= g.ax && x <= g.bx);
       return s && s.ay + (s.by - s.ay) * (x - s.ax) / (s.bx - s.ax);
@@ -416,6 +416,7 @@ window.ASG = window.ASG || {};
     bank(ctx, ground, p, bottom);
   }
 
+  const terrain = new Layer();
   let cache;
   ASG.Scenery = {
     draw(ctx, world, camera) {
@@ -429,14 +430,14 @@ window.ASG = window.ASG || {};
       const layout = ASG.Levels?.[world.levelIndex] || world.segments;
       if (cache?.layout !== layout || cache.ratio !== ratio || cache.count !== world.segments.length ||
           cache.bottom !== bottom) {
-        const land = paintLayer(world.worldW, bottom - top, ratio, g => {
+        terrain.paint(world.worldW, bottom - top, ratio, g => {
           g.translate(0, -top);
           trail(g, world, p, bottom);
         });
-        cache = { layout, count: world.segments.length, ratio, bottom, land };
+        cache = { layout, count: world.segments.length, ratio, bottom };
       }
       ctx.save();
-      cache.land(ctx, 0, top);
+      terrain.draw(ctx, 0, top);
       if (!world.title) {
         for (const s of world.segments) {
           if (s.kind !== 'platform' || s.bx < x || s.ax > x + width) continue;

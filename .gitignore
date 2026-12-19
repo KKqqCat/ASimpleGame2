@@ -8,3 +8,6 @@ npm-debug.log*
 
 # 本地临时
 *.local
+
+# 可由 node scripts/build.js 生成的离线发行版
+/dist/

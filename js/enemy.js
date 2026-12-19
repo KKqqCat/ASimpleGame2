@@ -120,17 +120,21 @@ window.ASG = window.ASG || {};
       const limit = this.type === 'boss' ? world.finish.x - 2 * this.r : world.worldW - this.r;
       this.x = ASG.math.clamp(this.x + this.vx * dt, this.r, limit);
 
-      // 沿水平方向推到圆外，防止贴脸、踩头或下坡时把影怪压进地面。
+      // 沿地面推到圆外，防止贴脸、踩头或下坡时把影怪压进地面。
       if (shield) {
-        const dy = this.y - player.y;
-        const dx = this.x - player.x;
-        const min = shield.r + this.r;
-        if (dx * dx + dy * dy < min * min) {
-          const gap = Math.sqrt(min * min - dy * dy);
+        // 将护盾圆心投影到影怪髋部沿坡移动的直线上，投影点到交点的水平距离即 gap。
+        const m = this.slope;
+        const base = 1 + m * m;
+        const h = (this.y - player.y + m * (player.x - prevX)) / base;
+        const center = player.x - m * h;
+        const dx = this.x - center;
+        const half2 = (shield.r + this.r) ** 2 / base - h * h;
+        if (dx * dx < half2) {
+          const gap = Math.sqrt(half2);
           let side = Math.sign(dx) || -this.facing;
-          const goal = player.x + side * gap;
+          const goal = center + side * gap;
           if (goal < this.r || goal > limit) side = -side;
-          this.x = ASG.math.clamp(player.x + side * gap, this.r, limit);
+          this.x = ASG.math.clamp(center + side * gap, this.r, limit);
           this.block(engine, shield);
         }
       }

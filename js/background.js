@@ -4,6 +4,8 @@ window.ASG = window.ASG || {};
 
 (() => {
   const TAU = Math.PI * 2;
+  const SKY_RATE = 0.035;
+  const SHORE_RATE = 0.225;
 
   // 局部种子，重绘、重开与切换画幅时不影响战斗随机数。
   function random(seed) {
@@ -48,37 +50,45 @@ window.ASG = window.ASG || {};
     return ctx.getTransform?.()?.a || 1;
   }
 
-  function paintLayer(width, height, scale, draw) {
-    // 优先采用画布的实际像素比，缓存过大时才缩小。单层最多约 32 MB。
-    const ratio = Math.min(scale, 12288 / width, Math.sqrt(8e6 / (width * height)));
-    const surface = typeof document !== 'undefined' && document.createElement?.('canvas');
-    if (surface) {
-      surface.width = Math.ceil(width * ratio);
-      surface.height = Math.ceil(height * ratio);
+  // 全程复用三张画布。切换关卡或转屏时重置尺寸，释放旧像素缓冲。
+  class Layer {
+    paint(width, height, scale, draw) {
+      // 优先采用实际像素比，超大画面限制单层至约 32 MB。
+      this.ratio = Math.min(scale, 12288 / width, Math.sqrt(8e6 / (width * height)));
+      this.resample = this.ratio < scale;
+      this.surface ||= typeof document !== 'undefined' && document.createElement?.('canvas');
+      if (this.surface) {
+        this.surface.width = Math.ceil(width * this.ratio);
+        this.surface.height = Math.ceil(height * this.ratio);
+      }
+      const g = this.surface && this.surface.getContext('2d');
+      this.direct = g ? null : draw;
+      if (g) {
+        g.scale(this.ratio, this.ratio);
+        draw(g);
+      }
     }
-    const g = surface && surface.getContext('2d');
-    if (!g) {
-      // 无 DOM 的测试也用同一套路径直接绘制。
-      return (ctx, x, y) => {
+
+    draw(ctx, x, y) {
+      if (this.direct) {
+        // 无 DOM 的测试也用同一套路径直接绘制。
         ctx.save();
         ctx.translate(x, y);
-        draw(ctx);
+        this.direct(ctx);
         ctx.restore();
-      };
-    }
-    g.scale(ratio, ratio);
-    draw(g);
-    return (ctx, x, y) => {
+        return;
+      }
       // 原尺寸直接拷贝，避开每帧对整张画卷的双线性插值。
+      const { surface, ratio } = this;
       const previous = ctx.imageSmoothingEnabled;
-      ctx.imageSmoothingEnabled = ratio < scale;
+      ctx.imageSmoothingEnabled = this.resample;
       ctx.drawImage(surface, x, y, surface.width / ratio, surface.height / ratio);
       ctx.imageSmoothingEnabled = previous;
-    };
+    }
   }
 
   // 与近景共用画笔与缓存。glow 接收 #rrggbb[aa]，避免每帧解析颜色。
-  ASG.Landscape = { random, gradient, circle, glow, shape, resolution, paintLayer };
+  ASG.Landscape = { random, gradient, circle, glow, shape, resolution, Layer };
 
   const palettes = [
     {
@@ -105,7 +115,7 @@ window.ASG = window.ASG || {};
   function disk(ctx, p, x, y, r, level) {
     const rnd = random(21);
     const halo = ctx.createRadialGradient(x, y, r, x, y, r * 4.3);
-    halo.addColorStop(0, p.disk + '95');
+    halo.addColorStop(0, (level === 0 ? p.wisp : p.disk) + '95');
     halo.addColorStop(0.06, p.halo + '70');
     halo.addColorStop(0.29, p.halo + '3a');
     halo.addColorStop(1, p.halo + '00');
@@ -241,6 +251,7 @@ window.ASG = window.ASG || {};
     glow(ctx, mx, my + radius, radius * 6.6, p.halo + '55');
 
     const stars = level === 1 ? 0.035 : 0.39;
+    s.twinkles = [];
     for (let i = 0; i < width * stars; i++) {
       const x = rnd() * width;
       const y = rnd() * horizon * 0.74;
@@ -251,6 +262,7 @@ window.ASG = window.ASG || {};
         ctx.fillRect(x - 0.26, y - 3, 0.52, 6);
         ctx.fillRect(x - 2, y - 0.26, 4, 0.52);
         glow(ctx, x, y, 6, '#e2fff954');
+        if (y < my && Math.abs(x - mx) > radius) s.twinkles.push({ x, y });
       }
     }
     ctx.globalAlpha = 1;
@@ -492,11 +504,17 @@ window.ASG = window.ASG || {};
     const scale = Math.max(0.63, Math.min(w / 900, 1.08));
     const temple = mx + 43 * scale;
     const span = Math.max(760, w * 0.93);
+    const bridgeGap = x => {
+      if (level !== 0) return 0;
+      const d = ((temple - x) % span + span) % span / scale;
+      return Math.max(0, Math.min(1, (d - 126) / 25, (467 - d) / 25));
+    };
     const height = x => {
       const d = Math.abs((x - temple + span * 1.5) % span - span * 0.5);
       const a = Math.max(0, 1 - d / (198 * scale));
       const bank = level === 0 ? 74 : 18;
-      return horizon - (level === 1 ? 22 : 5) - bank * a + Math.sin(x / 24) * 7 + Math.cos(x / 14) * 3;
+      const land = (level === 1 ? 22 : 5) + bank * a - Math.sin(x / 24) * 7 - Math.cos(x / 14) * 3;
+      return horizon - Math.max(0, land * (1 - bridgeGap(x)));
     };
     if (level === 0) {
       for (let x = temple - span; x < width + 140; x += span) {
@@ -536,15 +554,14 @@ window.ASG = window.ASG || {};
     }
     ctx.beginPath();
     ctx.moveTo(0, horizon);
-    for (let x = 0; x <= width + 4; x += 4) ctx.lineTo(x, height(x) - rnd() * 6);
+    for (let x = 0; x <= width + 4; x += 4) ctx.lineTo(x, height(x) - rnd() * 6 * (1 - bridgeGap(x)));
     ctx.lineTo(width, horizon);
     ctx.fillStyle = gradient(ctx, horizon - 78, horizon + 2, p.roof, p.cliff, p.cliff);
     ctx.fill();
     for (let x = 0; x < width; x += 7) {
       const y = height(x);
       if (level === 2 || y > horizon - 1) continue;
-      const fromTower = (x - temple + span * 1.5) % span - span * 0.5;
-      if (level === 0 && fromTower < -135 * scale && fromTower > -453 * scale) continue;
+      if (bridgeGap(x) > 0) continue;
       const h = (rnd() ** 3 * 42 + 9) * Math.min(1, (horizon - y) / 18 + 0.25);
       pine(ctx, x, y, h, p.cliff, rnd);
       if (rnd() < 0.12) {
@@ -571,34 +588,58 @@ window.ASG = window.ASG || {};
     }
   }
 
-  function makeLayers(ctx, w, h, level, travel) {
-    const p = palettes[level] || palettes[0];
+  const skyLayer = new Layer();
+  const shoreLayer = new Layer();
+
+  function makeLayers(ctx, w, h, index, travel) {
+    const level = palettes[index] ? index : 0;
+    const p = palettes[level];
     const ratio = resolution(ctx);
     const horizon = h * 0.64;
     const mx = w * (w < 550 ? 0.76 : 0.72);
     const my = h * (w < 550 ? 0.233 : 0.25);
     const radius = Math.min(h * 0.098, w * 0.105);
     const shoreTop = horizon - 304;
-    const s = { p, w, h, level, mx, my, horizon, radius, ratio, travel, shoreTop };
-    const skyW = Math.ceil(w + travel * 0.035);
-    const shoreW = Math.ceil(w + travel * 0.225);
-    s.sky = paintLayer(skyW, h, ratio, g => sky(g, s, skyW));
-    s.shore = paintLayer(shoreW, 392, ratio, g => {
+    const s = { p, w, h, index, level, mx, my, horizon, radius, ratio, travel, shoreTop };
+    const rnd = random(25);
+    s.motes = Array.from({ length: w * (level === 2 ? 0.09 : 0.044) }, () => ({
+      z: 0.3 + rnd() * 0.68, offset: rnd() * (w + 48), phase: rnd(),
+    }));
+    const skyW = Math.ceil(w + travel * SKY_RATE);
+    const shoreW = Math.ceil(w + travel * SHORE_RATE);
+    skyLayer.paint(skyW, h, ratio, g => sky(g, s, skyW));
+    shoreLayer.paint(shoreW, 392, ratio, g => {
       g.translate(0, -shoreTop);
       shore(g, s, shoreW);
     });
     return s;
   }
 
-  // 远处掠过的飞鸟，靠近镜头的流萤 / 火星分层移动。
+  // 波光、远处掠过的飞鸟、靠近镜头的流萤 / 落叶 / 火星分层移动。
   function air(ctx, s, x, time) {
     const { p, w, h, level } = s;
+    for (const star of s.twinkles) {
+      ctx.globalAlpha = 0.42 + 0.4 * Math.sin(time * 1.7 + star.y);
+      circle(ctx, star.x - x * SKY_RATE, star.y, 1.2, '#f1ffff');
+    }
+    ctx.globalAlpha = 0.62;
+    const drift = (s.mx + 180 + time * 4 - x * 0.09 + w + 400) % (w + 400) - 200;
+    cloud(ctx, drift, s.my + 18, 270, 16, p.wisp, random(27));
+    ctx.globalAlpha = 1;
     if (level !== 2) {
+      ctx.fillStyle = p.disk;
+      for (let i = 0; i < 14; i++) {
+        const wave = Math.sin(time * 2 + i * 1.71);
+        ctx.globalAlpha = 0.15 + wave * 0.14;
+        ctx.fillRect(s.mx - x * SKY_RATE + Math.cos(i * 7) * 32 + wave * 5,
+          s.horizon + 3 + i * 3.8, 11 + wave * 9, 1);
+      }
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = p.cliff;
       ctx.lineWidth = 1.5;
       for (let i = 0; i < 5; i++) {
         const ax = ((w * 0.58 + time * 16 - i * 19 - x * 0.055) % (w + 200)) - 10;
-        const ay = h * 0.278 + i * 6.2 + Math.sin(time + i * 1.75) * 6;
+        const ay = h * (w < 550 ? 0.204 : 0.278) + i * 6.2 + Math.sin(time + i * 1.75) * 6;
         const wing = 3.6 * Math.cos(time * 4 + i * 8) - 1.5;
         const width = i % 2 === 0 ? 7 : 5;
         ctx.beginPath();
@@ -608,16 +649,20 @@ window.ASG = window.ASG || {};
         ctx.stroke();
       }
     }
-    const rnd = random(25);
     const distance = w + 48;
     const speed = level === 2 ? 24 : 6;
-    for (let i = 0; i < w * (level === 2 ? 0.09 : 0.044); i++) {
-      const z = 0.3 + rnd() * 0.68;
-      const dx = rnd() * distance - x * z + time * speed * z + Math.sin(time + i) * 7;
+    for (let i = 0; i < s.motes.length; i++) {
+      const { z, offset, phase } = s.motes[i];
+      const dx = offset - x * z + time * speed * z + Math.sin(time + i) * 7;
       const ax = (dx % distance + distance) % distance - 24;
-      const ay = h * (0.8 - (rnd() + time * z * speed / 300) % 1 * 0.46) + Math.cos(i + time) * 6;
+      const u = (phase + time * z * speed / 300) % 1;
+      const ay = h * (level === 1 ? 0.21 + u * 0.57 : 0.8 - u * 0.46) + Math.cos(i + time) * 6;
       const t = Math.sin(time * 1.5 + 7 * i);
-      ctx.globalAlpha = (0.52 + t * 0.38) * z;
+      ctx.globalAlpha = (0.52 + t * 0.38) * z * Math.min(1, u * 10, (1 - u) * 10);
+      if (level === 1 && i % 3 === 0) {
+        shape(ctx, '#ffc36b', ax - 4, ay - t * 3, ax, ay - 1, ax + 5, ay + t * 3, ax, ay + 1.5);
+        continue;
+      }
       if (z > 0.63) glow(ctx, ax, ay, z * 8, p.spark + '65');
       circle(ctx, ax, ay, z * 1.7, p.spark);
     }
@@ -629,15 +674,15 @@ window.ASG = window.ASG || {};
     draw(ctx, cam, w, h, time, level = 0) {
       // 卷轴宽度只多出实际移动的视差距离，整关无需重新栅格化。
       const x = Math.max(0, cam.x);
-      if (!cache || cache.w !== w || cache.h !== h || cache.level !== level ||
+      if (!cache || cache.w !== w || cache.h !== h || cache.index !== level ||
           cache.ratio !== resolution(ctx) || cache.travel < x) {
         const points = ASG.Levels?.[level]?.ground;
         const width = points ? points[points.length - 1][0] : w;
         cache = makeLayers(ctx, w, h, level, Math.ceil(Math.max(x + 100, width - w)));
       }
       ctx.save();
-      cache.sky(ctx, -x * 0.035, 0);
-      cache.shore(ctx, -x * 0.225, cache.shoreTop);
+      skyLayer.draw(ctx, -x * SKY_RATE, 0);
+      shoreLayer.draw(ctx, -x * SHORE_RATE, cache.shoreTop);
       air(ctx, cache, x, time);
       ctx.restore();
     },

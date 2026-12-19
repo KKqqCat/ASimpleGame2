@@ -87,19 +87,31 @@
     <div class="eyebrow" id="panel-kicker"></div>
     <h2 id="panel-title"></h2>
     <section id="summary" hidden>
-      <div class="result-stats">
-        <div>用时<strong id="result-time"></strong></div>
-        <div>灵气<strong id="result-spirits"></strong></div>
-        <div>斩敌<strong id="result-kills"></strong></div>
-        <div>得分<strong id="result-score"></strong></div>
+      <div class="summary-details">
+        <div id="route" hidden>
+          <canvas width="900" height="140" id="map" aria-label="本章地图，标示当前位置与尚未完成的目标"></canvas>
+          <div class="legend"><span>▼ 你</span><span>● 灵气</span><span>▲ 影怪</span><span>□ 山门</span></div>
+        </div>
+        <div class="result-stats">
+          <div>用时<strong id="result-time"></strong></div>
+          <div>灵气<strong id="result-spirits"></strong></div>
+          <div>斩敌<strong id="result-kills"></strong></div>
+          <div>得分<strong id="result-score"></strong></div>
+        </div>
+        <div id="achievements" hidden><span>通关</span><span>全收集</span><span>全歼</span></div>
+        <p id="result-note"></p>
       </div>
-      <div id="achievements" hidden><span>通关</span><span>全收集</span><span>全歼</span></div>
-      <p id="result-note"></p>
-      <button id="continue" class="primary" data-action="continue"></button>
-      <div class="menu-links">
-        <button data-action="retry">重新挑战</button>
-        <button data-action="help">玩法指南</button>
-        <button data-action="home">返回首页</button>
+      <div class="summary-actions">
+        <div id="options" hidden>
+          <label><input type="checkbox" id="music">背景音乐</label>
+          <label title="与本章最快通关路线同跑"><input type="checkbox" id="ghost">最佳残影</label>
+        </div>
+        <button id="continue" class="primary" data-action="continue"></button>
+        <div class="menu-links">
+          <button data-action="retry">重新挑战</button>
+          <button data-action="help">玩法指南</button>
+          <button data-action="home">返回首页</button>
+        </div>
       </div>
     </section>
     <section id="chapters" hidden>
@@ -116,12 +128,12 @@
             <dt>长按跳高</dt><dd>空格　或　W</dd>
             <dt>按住连斩</dt><dd>H</dd>
             <dt>施法</dt><dd>J</dd>
-            <dt>换灵</dt><dd>X</dd>
+            <dt>换灵 / 指定属性</dt><dd>X　/　1 – 5</dd>
             <dt>暂停</dt><dd>Esc　或　P</dd>
             <dt>重新挑战</dt><dd>R</dd>
             <dt>静音</dt><dd>M</dd>
           </dl>
-          <p class="touch-guide">左手控制方向，右手跳跃、挥剑、施法和换灵。长按跳得更高，按住挥剑可连续出招。</p>
+          <p class="touch-guide">左手控制方向，右手跳跃、挥剑、施法和换灵。按住跳跃可跳高，按住挥剑可连斩。轻点左上灵气图标可换灵。</p>
           <p>挥剑不耗灵气。红光蓄满前跳起，落地反击。</p>
         </div>
         <div>
@@ -141,6 +153,7 @@
   <script src="js/touch.js"></script>
   <script src="js/camera.js"></script>
   <script src="js/sfx.js"></script>
+  <script src="js/music.js"></script>
   <script src="js/particles.js"></script>
   <script src="js/levels.js"></script>
   <script src="js/scene.js"></script>
@@ -152,8 +165,10 @@
   <script src="js/enemy.js"></script>
   <script src="js/background.js"></script>
   <script src="js/scenery.js"></script>
+  <script src="js/ghost.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/progress.js"></script>
+  <script src="js/hud.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/main.js"></script>
 </body>
