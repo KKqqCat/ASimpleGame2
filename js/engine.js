@@ -14,6 +14,7 @@ ASG.Engine = class {
     this.drawers = [];
     this.step = 1 / 120;
     this.acc = this.fps = 0;
+    this.time = this.ringFlash = this.damageFlash = this.shake = 0;
     this.debug = false;
     this.showGhost = true;
     this.trial = false;
@@ -123,7 +124,8 @@ ASG.Engine = class {
       const dt = previous == null ? 0 : (now - previous) / 1000;
       previous = now;
       this.beforeFrame?.();
-      const advanced = this.state !== 'paused' && this.advance(dt);
+      const still = this.state === 'paused' || (this.reducedMotion && this.state === 'title');
+      const advanced = !still && this.advance(dt);
       // 不重复绘制相同物理状态。菜单只更新环境动画，限制在约 30 帧。
       const animate = this.state === 'playing' || now - lastPaint >= 32;
       if (this.needsRender || (advanced && animate)) {
@@ -221,7 +223,9 @@ ASG.Engine = class {
 
   enemyDefeated(enemy) {
     this.kills++;
-    this.score += enemy.type === 'boss' ? 100 : 20;
+    const points = enemy.type === 'boss' ? 100 : 20;
+    this.score += points;
+    this.particles.reward(enemy.x, enemy.y - enemy.r - 23, points, '#ffe1a5');
     this.shake = enemy.type === 'boss' ? 0.23 : 0.065;
   }
 
@@ -309,6 +313,9 @@ ASG.Engine = class {
     this.spiritCounts[spirit.color]++;
     if (!this.spiritCounts[this.currentSpirit]) this.currentSpirit = spirit.color;
     this.score += 10;
+    // 空中拾取时数字出现在头顶偏后，避免挡住起跳方向。
+    const { x, y, facing } = this.player;
+    this.particles.reward(x - 12 * facing, Math.min(y - 46, spirit.y - 26), 10, ASG.Spirit.colors[spirit.color]);
     this.sfx.coin();
     this.particles.burst(spirit.x, spirit.y, {
       n: 10, speed: 130, life: 0.55, size: 2.4, color: ASG.Spirit.colors[spirit.color], grav: 260,
@@ -320,10 +327,14 @@ ASG.Engine = class {
     const h = this.canvas.clientHeight || window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4e6 / (w * h)));
     const scale = Math.max(h / 860, Math.min(h / 600, w / 420));
+    const width = Math.round(w * dpr), height = Math.round(h * dpr);
+    // 重复 resize 事件不清空画布，也不打断正在平滑跟随的镜头。
+    if (this.canvas.width === width && this.canvas.height === height &&
+        this.viewW === w / scale && this.viewH === h / scale) return;
     this.viewW = this.camera.viewW = w / scale;
     this.viewH = this.camera.viewH = h / scale;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
+    this.canvas.width = width;
+    this.canvas.height = height;
     this.ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
     if (this.world) this.camera.follow(this.player, this.world);
     this.needsRender = true;

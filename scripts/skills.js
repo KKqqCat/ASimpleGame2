@@ -99,7 +99,14 @@ for (const element of ['gold', 'wood', 'water', 'fire']) {
   assert.ok(particles.list.every(p => p.x === 42 && p.y === 35 && p.shape === 'shard'));
   particles.update(0.2);
   assert.equal(particles.list.length, 0);
+  particles.reward(10, 20, 100, '#ffe1a5');
+  assert.equal(particles.list[0].label, '+100');
+  particles.update(0.3);
+  assert.ok(particles.list[0].y < 20);
+  particles.update(0.4);
+  assert.equal(particles.list.length, 0);
   particles.reducedMotion = true;
+  particles.reward(10, 20, 10, '#fff');
   particles.dust(0, 0);
   assert.equal(particles.list.length, 0);
   particles.burst(0, 0, { n: 12 });

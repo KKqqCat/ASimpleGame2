@@ -114,6 +114,20 @@ for (const hz of [30, 60, 120, 144, 240]) {
 }
 for (const snap of snapshots) assert.deepEqual(snap, snapshots[0]);
 
+// 手机浏览器可能连续发送相同尺寸的 resize。只有真正改变视口时才重置镜头。
+{
+  const g = createGame();
+  sim(g, 2.5, { right: true, melee: true });
+  const x = g.camera.x;
+  const width = g.viewW;
+  g.resize();
+  assert.equal(g.camera.x, x);
+  g.canvas.clientWidth = 390;
+  g.canvas.clientHeight = 844;
+  g.resize();
+  assert.ok(g.viewW < width && g.camera.x > x && g.needsRender);
+}
+
 // 保留不同挑战的最佳成绩，拒绝把演示写入存档。
 const db = new Map();
 window.localStorage = { getItem: k => db.get(k) ?? null, setItem: (k, v) => db.set(k, v) };

@@ -14,7 +14,7 @@ const build = require('./build');
 const root = path.join(__dirname, '..');
 const errors = [];
 
-async function open(browser, { mobile = false, standalone = false, params = '' } = {}) {
+async function open(browser, { mobile = false, standalone = false, live = false, params = '' } = {}) {
   const page = await browser.newPage({
     locale: 'zh-CN', hasTouch: mobile, isMobile: mobile && target !== 'firefox', reducedMotion: 'reduce',
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 720 },
@@ -34,7 +34,7 @@ async function open(browser, { mobile = false, standalone = false, params = '' }
     return route.fulfill({ path: path.join(root, file) });
   });
   await page.goto('http://localhost/' + params);
-  await page.evaluate(() => {
+  if (!live) await page.evaluate(() => {
     const g = window.__ASG_engine;
     g.stop();
     g.render();
@@ -53,11 +53,47 @@ async function state(page, expected) {
   assert.equal(await page.evaluate(() => window.__ASG_engine.state), expected);
 }
 
+// 其余场景按固定步精确重放。此处保留浏览器原生帧循环，验证启动、渲染和暂停。
+async function liveLoop(browser) {
+  const page = await open(browser, { live: true, standalone: true });
+  await page.waitForFunction(() => !window.__ASG_engine.needsRender);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => window.__ASG_engine.time > 0);
+  await page.keyboard.down('KeyD');
+  await page.waitForFunction(() => window.__ASG_engine.collected >= 1);
+  await page.keyboard.up('KeyD');
+  await page.keyboard.press('KeyP');
+  await state(page, 'paused');
+  const paused = await page.evaluate(() => window.__ASG_engine.elapsed);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => window.__ASG_engine.particles.reducedMotion && !window.__ASG_engine.needsRender);
+  assert.equal(await page.evaluate(() => window.__ASG_engine.elapsed), paused);
+  await page.keyboard.press('KeyP');
+  await page.waitForFunction(t => window.__ASG_engine.elapsed > t, paused);
+  await page.close();
+  console.log('✓ 真实帧循环、运行中切换减少动态效果、暂停和继续');
+}
+
 async function menus(browser) {
   const page = await open(browser);
   await state(page, 'title');
+  // 选关缩略图直接绘制，不能让主场景的视差图层失效。
+  await page.evaluate(() => {
+    const proto = ASG.Landscape.Layer.prototype;
+    const original = proto.paint;
+    let paints = 0;
+    proto.paint = function (...args) { paints++; return original.apply(this, args); };
+    window.endPaintCount = () => { proto.paint = original; return paints; };
+  });
   await page.click('[data-action="chapters"]');
   assert.equal(await page.locator('#chapter-list button:disabled').count(), 2);
+  const paints = await page.evaluate(() => {
+    window.__ASG_engine.render();
+    return window.endPaintCount();
+  });
+  assert.equal(paints, 0);
+  assert.ok(await page.locator('#chapter-list canvas').evaluateAll(tiles =>
+    tiles.length === 3 && tiles.every(c => c.getContext('2d').getImageData(10, 10, 1, 1).data[3] === 255)));
   await page.keyboard.press('Escape');
   await page.click('#title [data-action="help"]');
   assert.equal(await page.locator('#spell-list li').count(), 5);
@@ -79,7 +115,11 @@ async function menus(browser) {
   await page.keyboard.press('KeyJ');
   await page.evaluate(() => window.advance(0.02));
   assert.equal(await page.evaluate(() => window.__ASG_engine.spiritCounts.gold), 0);
+  // 焦点切到暂停菜单时，持续的跳跃输入不能触发默认的「继续游戏」。
+  await page.keyboard.down('Space');
   await page.keyboard.press('Escape');
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
   await state(page, 'paused');
   assert.ok(await page.locator('#map').isVisible());
   await page.evaluate(() => document.activeElement.dispatchEvent(
@@ -106,7 +146,7 @@ async function menus(browser) {
   await page.evaluate(() => window.advance(30));
   await page.keyboard.up('KeyD');
   await state(page, 'lost');
-  await page.click('#continue');
+  await page.keyboard.press('Space');
   await state(page, 'playing');
   await page.reload();
   assert.ok(await page.evaluate(() => ASG.Sfx.muted && !ASG.Music.enabled && !window.__ASG_engine.showGhost));
@@ -190,6 +230,13 @@ async function touch(browser) {
   const page = await open(browser, { mobile: true });
   const cdp = target === 'chromium' ? await page.context().newCDPSession(page) : null;
   const dispatch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await page.tap('.start');
+  await page.keyboard.press('KeyD');
+  assert.ok(!await page.locator('#touch').isVisible());
+  await page.touchscreen.tap(200, 300);
+  assert.ok(await page.locator('#touch').isVisible());
+  await page.tap('#pause');
+  await page.tap('#summary [data-action=home]');
   const sizes = [[320, 480], [320, 568], [390, 844], [480, 320], [568, 320], [844, 390], [1024, 768]];
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
@@ -211,10 +258,14 @@ async function touch(browser) {
     const active = points.filter(p => ['right', 'melee', 'jump'].includes(p.key));
     if (cdp) {
       await dispatch('touchStart', active.map(({ x, y, id }) => ({ x, y, id })));
+      await page.waitForFunction(() => document.querySelectorAll('#touch .is-down').length === 3);
       await page.evaluate(() => window.advance(0.1));
       assert.ok(await page.evaluate(() => window.__ASG_player.vx > 0 &&
         window.__ASG_player.vy < 0 && !!window.__ASG_player.swing));
       await dispatch('touchCancel');
+      // CDP 可能先返回，再由浏览器派发三次 pointercancel。等待输入和视觉状态一起释放。
+      await page.waitForFunction(() => !document.querySelector('#touch .is-down') &&
+        ['right', 'melee', 'jump'].every(key => !ASG.Input.isDown(key)));
     } else {
       await page.tap('#touch [data-act=jump]');
       await page.evaluate(() => window.advance(0.1));
@@ -304,6 +355,7 @@ async function demo(browser) {
   const browser = await playwright[target].launch({ executablePath });
   console.log(target, browser.version());
   try {
+    await liveLoop(browser);
     await menus(browser);
     await campaign(browser);
     await touch(browser);

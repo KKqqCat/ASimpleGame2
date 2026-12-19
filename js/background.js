@@ -591,7 +591,7 @@ window.ASG = window.ASG || {};
   const skyLayer = new Layer();
   const shoreLayer = new Layer();
 
-  function makeLayers(ctx, w, h, index, travel) {
+  function layout(ctx, w, h, index, travel = 0) {
     const level = palettes[index] ? index : 0;
     const p = palettes[level];
     const ratio = resolution(ctx);
@@ -605,6 +605,12 @@ window.ASG = window.ASG || {};
     s.motes = Array.from({ length: w * (level === 2 ? 0.09 : 0.044) }, () => ({
       z: 0.3 + rnd() * 0.68, offset: rnd() * (w + 48), phase: rnd(),
     }));
+    return s;
+  }
+
+  function makeLayers(ctx, w, h, index, travel) {
+    const s = layout(ctx, w, h, index, travel);
+    const { ratio, shoreTop } = s;
     const skyW = Math.ceil(w + travel * SKY_RATE);
     const shoreW = Math.ceil(w + travel * SHORE_RATE);
     skyLayer.paint(skyW, h, ratio, g => sky(g, s, skyW));
@@ -671,6 +677,19 @@ window.ASG = window.ASG || {};
 
   let cache;
   ASG.Background = {
+    // 选关图只画一次，不需要视差余量，也不能覆盖当前画面的离屏缓存。
+    preview(ctx, w, h, level) {
+      const scene = layout(ctx, w, h, level);
+      for (const draw of [sky, shore]) {
+        ctx.save();
+        draw(ctx, scene, w);
+        ctx.restore();
+      }
+      ctx.save();
+      air(ctx, scene, 0, 0);
+      ctx.restore();
+    },
+
     draw(ctx, cam, w, h, time, level = 0) {
       // 卷轴宽度只多出实际移动的视差距离，整关无需重新栅格化。
       const x = Math.max(0, cam.x);

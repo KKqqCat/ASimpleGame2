@@ -219,6 +219,7 @@ h1 img {
 #inventory .empty canvas { opacity: .52; }
 #inventory .active { border-color: var(--ink); box-shadow: 0 0 10px -2px var(--ink); }
 #inventory button:enabled { pointer-events: auto; }
+#inventory button:enabled::before { content: ''; position: absolute; inset: -6px -3px; }
 #inventory button:enabled:hover { border-color: var(--ink); }
 
 #equipped { color: var(--equipped); font-size: 13px; margin-top: 9px; letter-spacing: .12em; }
@@ -254,6 +255,7 @@ h1 img {
   transform: translateX(-50%);
   text-align: center;
   color: var(--gold);
+  text-shadow: 0 1px 3px #001422, 0 0 5px #001422;
   font-size: 14px;
   letter-spacing: .12em;
   white-space: nowrap;

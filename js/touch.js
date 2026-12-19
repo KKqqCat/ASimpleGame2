@@ -22,6 +22,12 @@ ASG.Touch = {
     window.addEventListener('pointerdown', event => {
       if (event.pointerType === 'touch' && !this.active) show(true);
     }, { capture: true });
+    // 触屏电脑切回实体键盘时归还画面空间，混合操作时不打断仍按住的触点。
+    window.addEventListener('keydown', event => {
+      if (!this.active || pointers.size || event.repeat || event.isComposing ||
+          event.ctrlKey || event.metaKey || event.altKey) return;
+      if (Object.values(input.map).some(codes => codes.has(event.code))) show(false);
+    }, { capture: true });
 
     const group = (name, actions) => {
       const wrap = document.createElement('div');

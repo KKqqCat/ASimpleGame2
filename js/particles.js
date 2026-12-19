@@ -42,6 +42,16 @@ ASG.Particles = class {
     });
   }
 
+  reward(x, y, points, color) {
+    if (this.reducedMotion || this.list.length >= this.limit) return;
+    const p = this.pool.pop() || {};
+    Object.assign(p, {
+      x, y, vx: 0, vy: -48, life: 0.68, maxLife: 0.68, size: points === 100 ? 19 : 14,
+      color, grav: 32, shape: 'score', rot: 0, spin: 0, label: '+' + points,
+    });
+    this.list.push(p);
+  }
+
   confetti(x, y) {
     const colors = ['#ffcf4d', '#ff8a5c', '#7fd8a4', '#7fb2ff', '#fff1c3'];
     for (const color of colors) {
@@ -81,6 +91,15 @@ ASG.Particles = class {
         ctx.beginPath();
         ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.shape === 'score') {
+        ctx.globalAlpha = Math.min(1, a * 2);
+        ctx.font = 'bold ' + p.size + 'px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.strokeStyle = '#031626c9';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(p.label, p.x, p.y);
+        ctx.fillText(p.label, p.x, p.y);
       } else if (p.shape === 'spark') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = s;

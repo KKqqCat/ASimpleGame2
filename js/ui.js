@@ -6,7 +6,7 @@ window.ASG = window.ASG || {};
   const write = (node, text) => {
     if (node.textContent !== text) node.textContent = text;
   };
-  const chapterName = i => '第' + ['一', '二', '三'][i] + '章';
+  const chapterName = i => '第' + (['一', '二', '三'][i] ?? i + 1) + '章';
   const bestTime = seconds => ASG.Hud.clock(seconds, true);
 
   ASG.UI = class {
@@ -98,7 +98,10 @@ window.ASG = window.ASG || {};
     }
 
     shortcut(e) {
-      if (e.repeat && e.code === 'Escape' && this.dialog.open) e.preventDefault();
+      // 按住跳跃冲线时，焦点移到结算按钮，自动重复不能替玩家点下它。
+      if (e.repeat && this.dialog.open && ['Space', 'Enter', 'NumpadEnter', 'Escape'].includes(e.code)) {
+        e.preventDefault();
+      }
       if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
       const state = this.engine.state;
       const key = e.code;
@@ -186,7 +189,7 @@ window.ASG = window.ASG || {};
         const best = game.trial ? '连战最快 ' + bestTime(trialBest.time) + '　·　最高 ' + trialBest.score + ' 分' :
           '最佳用时　' + bestTime(records[game.world.levelIndex].time);
         if (!persistent) return best + '　进度仅保留至本页关闭';
-        if (game.lastChapter && !game.trial) return best + '　·　已解锁「一命三境」';
+        if (game.lastChapter && !game.trial && this.progress.cleared) return best + '　·　已解锁「一命三境」';
         return best;
       }
       if (game.trial) return '连战中，失败或重开将从第一章开始。';
@@ -242,7 +245,7 @@ window.ASG = window.ASG || {};
           canvas.height = 220;
           const ctx = canvas.getContext('2d');
           ctx.scale(0.5, 0.5);
-          ASG.Background.draw(ctx, { x: 0, y: 0 }, 980, 600, 0, i);
+          ASG.Background.preview(ctx, 980, 600, i);
           const name = document.createElement('strong');
           name.textContent = level.name;
           const badges = document.createElement('div');

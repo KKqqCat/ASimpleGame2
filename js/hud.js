@@ -90,8 +90,13 @@ window.ASG = window.ASG || {};
         if (game.world.spirits.some(s => !s.taken && s.x < x - 45)) return '暂停可查看遗漏的灵气';
         return '穿过山门 →';
       }
-      if (game.world.levelIndex === 0 && x > 300 && x < 655 && !game.kills) {
-        return touch ? '按住挥剑连斩，或施法迎敌' : '按住 H 连斩，或按 J 施法';
+      if (game.world.levelIndex === 0 && !game.trial) {
+        if (x > 300 && x < 655 && !game.kills) {
+          return touch ? '按住挥剑连斩，或施法迎敌' : '按住 H 连斩，或按 J 施法';
+        }
+        if (x >= 580 && x < 990 && game.elapsed < 9) {
+          return touch ? '长按跳跃登上栈道' : '长按空格，跳上栈道';
+        }
       }
       if (game.time < 3) {
         if (game.trial) return game.bossAlive ? '连战终章，击败暮影君' : '一命三境 · 生命与灵气跨章保留';
