@@ -31,7 +31,8 @@ window.ASG = window.ASG || {};
       engine.onStateChange = state => this.enter(state);
       try { engine.showGhost = window.localStorage.getItem('stickline.showGhost') !== '0'; } catch {}
       byId('ghost').addEventListener('change', event => {
-        engine.ghost.enabled = engine.showGhost = event.target.checked;
+        engine.showGhost = event.target.checked;
+        if (engine.ghost) engine.ghost.enabled = engine.showGhost;
         engine.needsRender = true;
         try { window.localStorage.setItem('stickline.showGhost', engine.showGhost ? '1' : '0'); } catch {}
       });
@@ -78,7 +79,10 @@ window.ASG = window.ASG || {};
           break;
         case 'pause': game.setState('paused'); break;
         case 'home': game.loadLevel(0, 'title'); break;
-        case 'start': game.loadLevel(this.progress.next); break;
+        case 'start':
+          if (this.progress.cleared) game.startTrial();
+          else game.loadLevel(this.progress.next);
+          break;
         case 'choose': game.loadLevel(Number(button.dataset.level)); break;
         case 'retry': game.reset(); break;
         case 'chapters': this.chapters(); break;
@@ -86,7 +90,7 @@ window.ASG = window.ASG || {};
         case 'continue':
           if (game.state === 'paused') game.setState('playing');
           else if (game.state === 'lost' || game.demoInput) game.reset();
-          else if (game.world.levelIndex + 1 < ASG.Levels.length) game.loadLevel(game.world.levelIndex + 1);
+          else if (!game.lastChapter) game.nextChapter();
           else this.action('home');
           break;
         case 'back': this.back(); break;
@@ -129,10 +133,18 @@ window.ASG = window.ASG || {};
         if (this.dialog.open) this.dialog.close();
         this.view = null;
         if (state === 'title') {
-          write(byId('start-text'), this.progress.next ? '继续旅程' : '开始游戏');
+          this.progress.load();
+          const { cleared, next, trialBest } = this.progress;
+          write(byId('start-text'), cleared ? '一命三境' : next ? '继续旅程' : '开始游戏');
+          byId('trial-note').hidden = !cleared;
+          if (cleared) write(byId('trial-note'), trialBest ?
+            '最快 ' + bestTime(trialBest.time) + '　·　最高 ' + trialBest.score + ' 分' :
+            '连续挑战三章，生命与灵气跨章保留');
         } else {
           game.canvas.focus({ preventScroll: true });
-          write(byId('chapter'), chapterName(game.world.levelIndex) + '　' + game.world.name);
+          const chapter = game.trial ? '连战 ' + (game.world.levelIndex + 1) + '/' + ASG.Levels.length :
+            chapterName(game.world.levelIndex);
+          write(byId('chapter'), chapter + '　' + game.world.name);
           this.hud.update(game);
         }
         return;
@@ -160,42 +172,65 @@ window.ASG = window.ASG || {};
       else this.action('home');
     }
 
+    resultNote(game) {
+      if (game.demoInput) return '演示模式不计入通关成绩。';
+      if (game.state === 'lost') {
+        if (game.trial) return '连战结束。重新挑战将从第一章开始。';
+        return game.bossAlive ? '红光蓄满前跳起或施放土盾，趁收招时反击。' : '按住挥剑可连续出招，不消耗灵气。';
+      }
+      if (game.win) {
+        if (game.trial && !game.lastChapter) {
+          return '带着剩余 ' + game.player.hp / 25 + ' 格生命和 ' + game.spiritGot + ' 枚灵气进入下一章。';
+        }
+        const { persistent, records, trialBest } = this.progress;
+        const best = game.trial ? '连战最快 ' + bestTime(trialBest.time) + '　·　最高 ' + trialBest.score + ' 分' :
+          '最佳用时　' + bestTime(records[game.world.levelIndex].time);
+        if (!persistent) return best + '　进度仅保留至本页关闭';
+        if (game.lastChapter && !game.trial) return best + '　·　已解锁「一命三境」';
+        return best;
+      }
+      if (game.trial) return '连战中，失败或重开将从第一章开始。';
+      if (game.ghost?.available) return '本章最快　' + bestTime(game.ghost.best.time) +
+        (game.showGhost ? '　·　青色残影标记最佳路线' : '');
+      return game.bossAlive ? '击败暮影君，解除山门封印。' : '穿过右侧山门即可过关。';
+    }
+
     summary() {
       const game = this.engine;
       const index = game.world.levelIndex;
-      const last = index === ASG.Levels.length - 1;
+      const last = game.lastChapter;
       const paused = game.state === 'paused';
       const lost = game.state === 'lost';
-      const heading = paused ? '暂停' : lost ? '此行未竟' : last ? '三境已渡' : '本章通关';
-      const action = paused ? '继续游戏' : game.demoInput ? '亲自挑战' : lost ? '再次挑战' : last ? '返回首页' : '下一章';
+      const victory = game.trial && last ? '连战告捷' : last ? '三境已渡' : '本章通关';
+      const heading = paused ? '暂停' : lost ? '此行未竟' : victory;
+      const action = paused ? '继续游戏' : game.demoInput ? '亲自挑战' :
+        lost ? '再次挑战' : last ? '返回首页' : game.trial ? '继续连战' : '下一章';
       write(byId('result-time'), bestTime(game.elapsed));
       write(byId('result-spirits'), game.collected + ' / ' + game.spiritTotal);
-      write(byId('result-kills'), game.kills + ' / ' + game.world.enemies.length);
+      write(byId('result-kills'), game.kills + ' / ' + game.enemyTotal);
       write(byId('result-score'), String(game.score));
       byId('route').hidden = !paused;
       byId('options').hidden = !paused;
       if (paused) {
         ASG.Hud.drawMap(game);
         byId('music').checked = ASG.Music.enabled;
+        byId('ghost').parentElement.hidden = game.trial;
         byId('ghost').checked = game.showGhost;
       }
-      byId('achievements').hidden = !game.win;
-      const earned = [true, game.collected === game.spiritTotal, game.kills === game.world.enemies.length];
+      byId('achievements').hidden = !game.win || (game.trial && !last);
+      const earned = [true, game.collected === game.spiritTotal, game.kills === game.enemyTotal];
       [...byId('achievements').children].forEach((badge, i) => badge.classList.toggle('earned', earned[i]));
-      let note = game.bossAlive ? '击败暮影君，解除山门封印。' : '穿过右侧山门即可过关。';
-      if (lost) note = game.bossAlive ? '红光蓄满前跳起或施放土盾，趁收招时反击。' : '按住挥剑可连续出招，不消耗灵气。';
-      if (paused && game.ghost.available) note = '本章最快　' + bestTime(game.ghost.best.time) + '　·　青色残影标记最佳路线';
-      if (game.demoInput) note = '演示模式不计入通关成绩。';
-      else if (game.win) note = '最佳用时　' + bestTime(this.progress.records[index].time) +
-        (this.progress.persistent ? '' : '　进度仅保留至本页关闭');
-      write(byId('result-note'), note);
+      write(byId('result-note'), this.resultNote(game));
       write(byId('continue'), action);
-      byId('summary').querySelector('[data-action="retry"]').hidden = lost || (game.win && !!game.demoInput);
+      const retry = byId('summary').querySelector('[data-action="retry"]');
+      retry.hidden = lost || (game.win && !!game.demoInput);
+      write(retry, game.trial ? '重开连战' : '重新挑战');
       byId('summary').querySelector('[data-action="home"]').hidden = game.win && last;
-      this.show('summary', chapterName(index) + ' · ' + game.world.name, heading);
+      this.show('summary', (game.trial ? '一命三境' : chapterName(index)) + ' · ' + game.world.name, heading);
     }
 
     chapters() {
+      this.progress.load();
       const list = byId('chapter-list');
       if (!list.children.length) {
         ASG.Levels.forEach((level, i) => {

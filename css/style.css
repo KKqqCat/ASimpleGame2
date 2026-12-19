@@ -141,6 +141,13 @@ h1 img {
   gap: .7em;
 }
 .start svg { width: 1.5em; stroke-width: 2; transition: transform .2s; }
+#trial-note {
+  margin-top: 1vh;
+  color: var(--gold);
+  font-size: clamp(12px, 1vw, 16px);
+  letter-spacing: .05em;
+  text-shadow: 0 1px 5px #011220;
+}
 .menu-links {
   display: flex;
   align-items: center;

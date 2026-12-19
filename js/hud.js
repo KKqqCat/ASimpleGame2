@@ -86,14 +86,17 @@ window.ASG = window.ASG || {};
         return distance < 150 && x - boss.x > 52 ? '← 回身迎战暮影君' : '击败暮影君，解除封印';
       }
       if (distance < 420 && !game.bossAlive) {
-        if (game.collected === game.spiritTotal && game.kills === game.world.enemies.length) return '三印齐备，穿过山门';
+        if (game.collected === game.spiritTotal && game.kills === game.enemyTotal) return '三印齐备，穿过山门';
         if (game.world.spirits.some(s => !s.taken && s.x < x - 45)) return '暂停可查看遗漏的灵气';
         return '穿过山门 →';
       }
       if (game.world.levelIndex === 0 && x > 300 && x < 655 && !game.kills) {
         return touch ? '按住挥剑连斩，或施法迎敌' : '按住 H 连斩，或按 J 施法';
       }
-      if (game.elapsed < 3) return game.bossAlive ? '向右前行，击败暮影君' : '向右前行，穿过山门';
+      if (game.time < 3) {
+        if (game.trial) return game.bossAlive ? '连战终章，击败暮影君' : '一命三境 · 生命与灵气跨章保留';
+        return game.bossAlive ? '向右前行，击败暮影君' : '向右前行，穿过山门';
+      }
       return '';
     }
 

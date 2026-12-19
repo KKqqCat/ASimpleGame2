@@ -16,6 +16,7 @@ ASG.Engine = class {
     this.acc = this.fps = 0;
     this.debug = false;
     this.showGhost = true;
+    this.trial = false;
     this.state = 'playing';
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     this.particles.reducedMotion = this.reducedMotion;
@@ -24,38 +25,67 @@ ASG.Engine = class {
   }
 
   get win() { return this.state === 'won'; }
+  get lastChapter() { return this.world.levelIndex === ASG.Levels.length - 1; }
   get activeShield() { return this.entities.find(e => e instanceof ASG.EarthShield && !e.dead); }
   get bossAlive() { return this.entities.some(e => e.type === 'boss' && !e.dead); }
   get spiritGot() { return ASG.Spirit.order.reduce((sum, key) => sum + this.spiritCounts[key], 0); }
 
   clearStats() {
-    this.time = this.elapsed = 0;
+    this.elapsed = 0;
     this.kills = this.collected = this.score = 0;
     this.spiritCounts = Object.fromEntries(ASG.Spirit.order.map(key => [key, 0]));
     this.currentSpirit = 'gold';
-    this.ringFlash = this.damageFlash = this.shake = 0;
   }
 
-  loadLevel(index, state = 'playing') {
+  prepareWorld(index) {
     this.world = new ASG.Scene().build(index);
     const { x, y } = this.world.spawn;
     this.player = new ASG.Stickman(x, y);
     this.player.onEvent = type => this.handlePlayerEvent(type);
+  }
+
+  loadLevel(index, state = 'playing') {
+    this.trial = false;
+    this.prepareWorld(index);
     this.reset(state);
   }
 
+  startTrial() {
+    this.trial = true;
+    this.prepareWorld(0);
+    this.reset();
+  }
+
+  nextChapter() {
+    if (!this.win || this.lastChapter) return;
+    const index = this.world.levelIndex + 1;
+    if (!this.trial) return this.loadLevel(index);
+    // 连战允许在两章间休息。只继承血量、库存、装备和累计成绩，不携带护盾和攻击。
+    const hp = this.player.hp;
+    this.prepareWorld(index);
+    this.startChapter('playing', hp);
+  }
+
   reset(state = 'playing') {
-    const { player, world } = this;
+    if (this.trial && this.world.levelIndex !== 0) this.prepareWorld(0);
     this.clearStats();
+    this.spiritTotal = this.trial ? ASG.Levels.reduce((n, level) => n + level.spirits.length, 0) : this.world.spirits.length;
+    this.enemyTotal = this.trial ? ASG.Levels.reduce((n, level) => n + level.enemies.length, 0) : this.world.enemies.length;
+    this.startChapter(state);
+  }
+
+  startChapter(state, hp = this.player.maxHp) {
+    const { player, world } = this;
+    this.time = this.ringFlash = this.damageFlash = this.shake = 0;
     this.demoInput = null;
     this.particles.clear();
     player.reset(world.spawn);
-    this.spiritTotal = world.spirits.length;
+    player.hp = hp;
     for (const spirit of world.spirits) spirit.taken = false;
     // 每次从关卡定义恢复完整队列，已被移除的敌人也能重生。旧技能随旧队列一起释放。
     this.entities = [player, ...world.spirits];
     for (const { x, y, type } of world.enemies) this.addEntity(new ASG.Zombie(x, y, type));
-    this.ghost = new ASG.Ghost(this, this.showGhost);
+    this.ghost = this.trial ? null : new ASG.Ghost(this, this.showGhost);
     this.camera.follow(player, world);
     this.setState(state);
   }

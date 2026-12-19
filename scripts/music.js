@@ -63,12 +63,12 @@ const ctx = {
   },
 };
 const engine = {
-  state: 'playing', elapsed: 0, world: { levelIndex: 0 }, player: { x: 100 },
+  state: 'playing', time: 0, world: { levelIndex: 0 }, player: { x: 100 },
   entities: [{ type: 'boss', spawnX: 2000 }], sfx: { ctx, master: node(), muted: false },
 };
 function advance(dt) {
   ctx.currentTime += dt;
-  engine.elapsed += dt;
+  engine.time += dt;
   for (const v of active) {
     if (v.end <= ctx.currentTime) {
       active.delete(v);
@@ -83,7 +83,7 @@ userActivation.hasBeenActive = true;
 const themes = new Set();
 for (const [level, x] of [[0, 100], [1, 100], [2, 100], [2, 1800]]) {
   engine.world = { levelIndex: level };
-  engine.elapsed = 0;
+  engine.time = 0;
   engine.player.x = x;
   const before = rates.length;
   music.update(engine);

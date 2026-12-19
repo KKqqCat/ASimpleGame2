@@ -26,9 +26,11 @@ function checkPlatforms(world, radius) {
   return platforms;
 }
 
-function replay(index, offset = 0, onInput) {
-  const engine = createGame(index);
+function replay(index, offset = 0, onInput, engine = createGame(index)) {
   const { player, world, step } = engine;
+  assert.equal(world.levelIndex, index);
+  const targetSpirits = engine.collected + world.spirits.length;
+  const targetKills = engine.kills + world.enemies.length;
   const platforms = checkPlatforms(world, player.r);
   const visited = new Set();
   const boss = engine.entities.find(e => e.type === 'boss');
@@ -45,7 +47,7 @@ function replay(index, offset = 0, onInput) {
       castShield = true;
       held.right = boss.x - player.x > 68;
       held.left = boss.x < player.x;
-    } else if (engine.collected === engine.spiritTotal && engine.kills < world.enemies.length) {
+    } else if (engine.collected === targetSpirits && engine.kills < targetKills) {
       // 全收集后沿地面折返，逐一清理跑酷时越过的敌人。
       const target = engine.entities.filter(e => e instanceof ASG.Zombie)
         .sort((a, b) => b.x - a.x)[0];
@@ -76,8 +78,8 @@ function replay(index, offset = 0, onInput) {
   }
 
   assert.equal(engine.state, 'won', label + ' 未通关');
-  assert.equal(engine.kills, world.enemies.length, label + ' 敌人未清空');
-  assert.equal(engine.collected, world.spirits.length, label + ' 收集计数不符');
+  assert.equal(engine.kills, targetKills, label + ' 敌人未清空');
+  assert.equal(engine.collected, targetSpirits, label + ' 收集计数不符');
   assert.deepEqual(world.spirits.filter(s => !s.taken).map(s => s.x), [], label + ' 遗漏灵气');
   assert.deepEqual(platforms.filter(s => !visited.has(s)).map(s => s.ax), [], label + ' 未登上平台');
   if (!offset && !onInput) console.log('✓ ' + world.name + '  ' + visited.size + ' 个平台  ' +

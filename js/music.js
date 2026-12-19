@@ -134,7 +134,7 @@ window.ASG = window.ASG || {};
       }
 
       // 暂停恢复后从已用时间对应的乐句续奏，首领战另起一段。
-      const elapsed = score === duel || engine.elapsed < .2 ? 0 : engine.elapsed;
+      const elapsed = score === duel || engine.time < .2 ? 0 : engine.time;
       this.measure = Math.floor(elapsed / (8 * this.beat));
       this.start = this.ctx.currentTime + .035 - elapsed % (8 * this.beat);
       this.next = 0;
@@ -273,11 +273,11 @@ window.ASG = window.ASG || {};
             Math.abs(e.spawnX - engine.player.x) <= range)) score = duel;
       }
       if (!current || current.master !== sfx.master || current.score !== score ||
-          current.world !== engine.world || current.elapsed > engine.elapsed) {
+          current.world !== engine.world || current.elapsed > engine.time) {
         this.stop();
         current = new Ensemble(engine, score);
       }
-      current.update(engine.elapsed);
+      current.update(engine.time);
     },
 
     stop() {

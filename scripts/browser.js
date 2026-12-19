@@ -9,6 +9,7 @@ const playwright = require('playwright');
 const target = process.argv[2] || 'chromium';
 assert.ok(['chromium', 'firefox', 'webkit'].includes(target));
 const replay = require('./routes');
+const { createGame } = require('./harness');
 const build = require('./build');
 const root = path.join(__dirname, '..');
 const errors = [];
@@ -114,7 +115,7 @@ async function menus(browser) {
 }
 
 // 用物理套件验证过的路线生成按键变化序列，在真实页面派发键盘事件，逐步模拟同一次游玩。
-function recording(index) {
+function recording(index, game) {
   const changes = [];
   const codes = { right: 'KeyD', left: 'KeyA', jump: 'Space', melee: 'KeyH', attack: 'KeyJ', switch: 'KeyX' };
   let frames = 0;
@@ -126,16 +127,19 @@ function recording(index) {
       previous[key] = down;
     }
     frames++;
-  });
+  }, game);
   return { changes, frames };
 }
 
-async function campaign(browser) {
-  const page = await open(browser, { standalone: true });
-  await page.keyboard.press('KeyM');
+async function runChapters(page, trial) {
+  const simulation = trial ? createGame() : undefined;
+  simulation?.startTrial();
   await page.click('.start');
   for (let index = 0; index < 3; index++) {
-    if (index) await page.click('#continue');
+    if (index) {
+      simulation?.nextChapter();
+      await page.click('#continue');
+    }
     await state(page, 'playing');
     const result = await page.evaluate(({ changes, frames }) => {
       const g = window.__ASG_engine;
@@ -150,21 +154,36 @@ async function campaign(browser) {
         if (tick % 120 === 0) { g.onFrame(); g.render(); }
       }
       g.render();
-      return [g.world.levelIndex, g.collected, g.kills, g.ghost.available];
-    }, recording(index));
-    assert.deepEqual(result, [index, [12, 16, 20][index], [4, 7, 10][index], true]);
+      return [g.world.levelIndex, g.collected, g.kills, !!g.ghost?.available];
+    }, recording(index, simulation));
+    const counts = trial ? [[12, 28, 48], [4, 11, 21]] : [[12, 16, 20], [4, 7, 10]];
+    assert.deepEqual(result, [index, counts[0][index], counts[1][index], !trial]);
     await state(page, 'won');
-    assert.equal(await page.locator('#achievements .earned').count(), 3);
+    if (trial && index < 2) assert.ok(!await page.locator('#achievements').isVisible());
+    else assert.equal(await page.locator('#achievements .earned').count(), 3);
   }
+}
+
+async function campaign(browser) {
+  const page = await open(browser, { standalone: true });
+  await page.keyboard.press('KeyM');
+  await runChapters(page, false);
   await page.waitForFunction(() => localStorage.getItem('stickline.ghost.2'));
+  const before = await page.evaluate(() => localStorage.getItem(ASG.Progress.key));
+  await page.click('#continue');
+  assert.equal(await page.locator('#start-text').textContent(), '一命三境');
+  await runChapters(page, true);
+  assert.equal(await page.locator('#result-score').textContent(), '980');
+  assert.equal(await page.evaluate(() => localStorage.getItem(ASG.Progress.key)), before);
   await page.reload();
+  assert.match(await page.locator('#trial-note').textContent(), /980 分/);
   await page.click('[data-action=chapters]');
   assert.equal(await page.locator('#chapter-list button:enabled').count(), 3);
   assert.equal(await page.locator('.badges .earned').count(), 9);
   await page.click('#chapter-list button[data-level="2"]');
   assert.ok(await page.evaluate(() => window.__ASG_engine.ghost.available));
   await page.close();
-  console.log('✓ 单文件离线包无额外请求，三章九印、最佳路线及读档通过');
+  console.log('✓ 单文件离线包无额外请求，三章九印、连战满分、最佳路线及读档通过');
 }
 
 async function touch(browser) {
