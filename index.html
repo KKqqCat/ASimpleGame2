@@ -1,34 +1,160 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>STICKLINE · 火柴人跑酷原型</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#081c2e">
+  <title>五行夜渡 · STICKLINE</title>
+  <link rel="icon" type="image/svg+xml" href="art/mark.svg">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/touch.css">
 </head>
-<body>
-  <canvas id="game"></canvas>
-  <div id="touch" class="hidden">
-    <div class="side">
-      <button data-act="left" aria-label="向左">◀</button>
-      <button data-act="right" aria-label="向右">▶</button>
-    </div>
-    <button data-act="jump" class="jump" aria-label="跳跃">⤒</button>
-  </div>
+<body data-state="title">
+  <canvas id="game" tabindex="-1" aria-label="五行夜渡，横版动作游戏" aria-describedby="instructions">
+    请使用支持 Canvas 的浏览器。
+  </canvas>
+  <div id="shade"></div>
+  <div id="damage"></div>
 
-  <!-- 加载顺序即依赖顺序：util → 输入 → 相机 → 音效 → 粒子 → 主角 → 场景 → 引擎 → 启动 -->
+  <nav id="tools" aria-label="游戏设置">
+    <button id="audio" class="icon" data-action="sound" aria-label="静音" title="静音 (M)">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9h4l5-4v14l-5-4H3z"/>
+        <path class="sound-on" d="M15.5 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+        <path class="sound-off" d="m16 10 5 5m0-5-5 5"/>
+      </svg>
+    </button>
+    <button id="expand" class="icon" data-action="fullscreen" aria-label="全屏" title="全屏" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="enter-full" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>
+        <path class="leave-full" d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>
+      </svg>
+    </button>
+    <button id="pause" class="icon" data-action="pause" aria-label="暂停" title="暂停 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg>
+    </button>
+  </nav>
+
+  <main id="title">
+    <div class="brand" aria-hidden="true">STICKLINE</div>
+    <h1><img src="art/title.svg" alt="五行夜渡" width="740" height="226"></h1>
+    <button class="primary start" data-action="start">
+      <span id="start-text">开始游戏</span>
+      <svg viewBox="0 0 36 16" aria-hidden="true"><path d="M1 8h32m-8-6 9 6-9 6"/></svg>
+    </button>
+    <div class="menu-links">
+      <button data-action="chapters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>
+        章节选择
+      </button>
+      <button data-action="help">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 4v14q6-1 10 2 4-3 10-2V4q-6-1-10 2v14"/></svg>
+        玩法指南
+      </button>
+    </div>
+  </main>
+
+  <section id="hud" aria-label="关卡状态">
+    <div id="player-info">
+      <div id="hp" role="meter" aria-label="生命" aria-valuemin="0" aria-valuemax="100">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3.8 13C-2 6 7 0 12 7 17 0 26 6 20.2 13Z"/></svg>
+        <i></i><i></i><i></i><i></i>
+      </div>
+      <div id="inventory"></div>
+      <div id="equipped"></div>
+    </div>
+    <div id="journey">
+      <div id="chapter"></div>
+      <div id="track"><div id="distance"></div></div>
+      <div class="counters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1Q13 11 22 12 13 13 12 23 11 13 2 12 11 11 12 1Z"/></svg>
+        <span id="collected" aria-label="已收集灵气"></span>
+        <span id="clock" aria-label="用时"></span>
+      </div>
+    </div>
+    <div id="notice" role="status"></div>
+    <div id="shortcuts">
+      <span><kbd>A</kbd><kbd>D</kbd>移动</span><span><kbd>空格</kbd>跳跃</span>
+      <span><kbd>H</kbd>挥剑</span><span><kbd>J</kbd>施法</span><span><kbd>X</kbd>换灵</span>
+    </div>
+  </section>
+  <div id="touch" role="group" aria-label="触屏操作"></div>
+
+  <dialog id="panel" aria-labelledby="panel-title">
+    <button class="icon close" data-action="back" aria-label="返回" title="返回 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg>
+    </button>
+    <div class="eyebrow" id="panel-kicker"></div>
+    <h2 id="panel-title"></h2>
+    <section id="summary" hidden>
+      <div class="result-stats">
+        <div>用时<strong id="result-time"></strong></div>
+        <div>灵气<strong id="result-spirits"></strong></div>
+        <div>斩敌<strong id="result-kills"></strong></div>
+        <div>得分<strong id="result-score"></strong></div>
+      </div>
+      <div id="achievements" hidden><span>通关</span><span>全收集</span><span>全歼</span></div>
+      <p id="result-note"></p>
+      <button id="continue" class="primary" data-action="continue"></button>
+      <div class="menu-links">
+        <button data-action="retry">重新挑战</button>
+        <button data-action="help">玩法指南</button>
+        <button data-action="home">返回首页</button>
+      </div>
+    </section>
+    <section id="chapters" hidden>
+      <div id="chapter-list"></div>
+      <p id="save-note"></p>
+    </section>
+    <section id="guide" hidden>
+      <p id="instructions">向右穿过山门即可过关。第三章须先击败暮影君。每章可分别挑战全收集和全歼。</p>
+      <div class="guide-grid">
+        <div>
+          <h3>剑术与身法</h3>
+          <dl class="keys">
+            <dt>左右移动</dt><dd>A D　或　← →</dd>
+            <dt>长按跳高</dt><dd>空格　或　W</dd>
+            <dt>按住连斩</dt><dd>H</dd>
+            <dt>施法</dt><dd>J</dd>
+            <dt>换灵</dt><dd>X</dd>
+            <dt>暂停</dt><dd>Esc　或　P</dd>
+            <dt>重新挑战</dt><dd>R</dd>
+            <dt>静音</dt><dd>M</dd>
+          </dl>
+          <p class="touch-guide">左手控制方向，右手跳跃、挥剑、施法和换灵。长按跳得更高，按住挥剑可连续出招。</p>
+          <p>挥剑不耗灵气。红光蓄满前跳起，落地反击。</p>
+        </div>
+        <div>
+          <h3>五行灵术</h3>
+          <ul id="spell-list"></ul>
+          <p>施法或受伤消耗一枚灵气，耗尽自动换灵。累计收集数不变。</p>
+        </div>
+      </div>
+      <button class="primary" data-action="back">我知道了</button>
+    </section>
+  </dialog>
+  <noscript>请启用 JavaScript 运行五行夜渡。</noscript>
+
+  <!-- 经典脚本保证本地文件可直接启动，测试也从本页读取加载顺序。 -->
   <script src="js/math.js"></script>
   <script src="js/input.js"></script>
+  <script src="js/touch.js"></script>
   <script src="js/camera.js"></script>
   <script src="js/sfx.js"></script>
   <script src="js/particles.js"></script>
-  <script src="js/stickman.js"></script>
+  <script src="js/levels.js"></script>
   <script src="js/scene.js"></script>
+  <script src="js/melee.js"></script>
+  <script src="js/stickman.js"></script>
   <script src="js/wave.js"></script>
   <script src="js/skills.js"></script>
+  <script src="js/spells.js"></script>
   <script src="js/enemy.js"></script>
   <script src="js/background.js"></script>
+  <script src="js/scenery.js"></script>
   <script src="js/engine.js"></script>
+  <script src="js/progress.js"></script>
+  <script src="js/ui.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

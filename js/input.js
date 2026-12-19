@@ -1,34 +1,45 @@
-/* ============================================================
- * input.js — 输入管理（键盘 + 触屏虚拟按键）
- * 扩展点：ASG.Input.bind(action, ...code) 支持任意新按键
- * ============================================================ */
+/* input.js — 将键盘、触屏和演示输入合并为动作。按下沿一直保留到物理步消费。 */
 window.ASG = window.ASG || {};
 
 ASG.Input = {
-  map: {},          // action -> Set<KeyboardEvent.code>
-  down: {},         // action -> bool（按住）
-  pressedSet: {},   // action -> bool（本帧刚按下，边沿触发）
-  virtual: {},      // action -> bool（触屏虚拟按键）
+  map: {},          // 动作 -> 绑定的 KeyboardEvent.code 集合
+  keys: new Set(),  // 当前按住的物理键
+  down: {},         // 动作 -> 是否至少有一个物理键按住
+  pressedSet: {},
+  virtual: {},      // 动作 -> 触点 ID / 其他虚拟输入来源的集合
+  clearListeners: new Set(),
 
   init() {
-    const prevent = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'];
+    if (this.initialized) return;
+    this.initialized = true;
     window.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (target?.isContentEditable || target?.closest?.('input, textarea, select')) return;
+      // 给菜单按钮保留原生键盘激活行为，避免空格同时触发跳跃。
+      if (['Enter', 'NumpadEnter', 'Space'].includes(e.code) &&
+          target?.closest?.('button, a[href], [role="button"]')) return;
       for (const action in this.map) {
-        if (this.map[action].has(e.code)) {
-          if (!e.repeat) this.pressedSet[action] = true;
-          this.down[action] = true;
-          if (prevent.includes(e.code)) e.preventDefault();
-        }
+        if (!this.map[action].has(e.code)) continue;
+        e.preventDefault();
+        if (e.repeat) continue;
+        if (!this.isDown(action)) this.pressedSet[action] = true;
+        this.keys.add(e.code);
+        this.down[action] = true;
       }
     });
     window.addEventListener('keyup', (e) => {
+      // 即使焦点已经移到菜单，也要释放之前按下的键。
+      if (!this.keys.delete(e.code)) return;
       for (const action in this.map) {
-        if (this.map[action].has(e.code)) this.down[action] = false;
+        const codes = this.map[action];
+        if (codes.has(e.code)) this.down[action] = [...codes].some(code => this.keys.has(code));
       }
     });
-    window.addEventListener('blur', () => {
-      this.down = {};
-      this.virtual = {};
+    window.addEventListener('blur', () => this.clear());
+    window.addEventListener('pagehide', () => this.clear());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.clear();
     });
   },
 
@@ -45,13 +56,31 @@ ASG.Input = {
     return !!this.pressedSet[action];
   },
 
-  setVirtual(action, v) {
-    // 上升沿也计入 pressed，触屏/演示的跳跃等边沿动作才有效
-    if (v && !this.virtual[action]) this.pressedSet[action] = true;
-    this.virtual[action] = v;
+  setVirtual(action, value, source = 'demo') {
+    if (value) {
+      if (!this.isDown(action)) this.pressedSet[action] = true;
+      if (!this.virtual[action]) this.virtual[action] = new Set();
+      this.virtual[action].add(source);
+    } else if (this.virtual[action]) {
+      this.virtual[action].delete(source);
+      if (!this.virtual[action].size) delete this.virtual[action];
+    }
   },
 
-  /** 每帧末尾调用，清空边沿触发标记 */
+  onClear(fn) {
+    this.clearListeners.add(fn);
+    return () => this.clearListeners.delete(fn);
+  },
+
+  clear() {
+    this.keys.clear();
+    this.down = {};
+    this.virtual = {};
+    this.endFrame();
+    for (const listener of this.clearListeners) listener();
+  },
+
+  /** 只在处理完一次物理步后调用，渲染帧可能不含物理步。 */
   endFrame() {
     this.pressedSet = {};
   },

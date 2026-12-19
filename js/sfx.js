@@ -1,91 +1,169 @@
-/* ============================================================
- * sfx.js — 极简 WebAudio 音效合成（无需音频文件）
- * 扩展点：往原型上挂新方法即可新增音效
- * ============================================================ */
+/* Web Audio 合成。由启动代码在键盘或指针手势内调用 ensure，自动播放不会解锁音频。 */
 window.ASG = window.ASG || {};
 
 ASG.Sfx = {
   ctx: null,
+  master: null,
+  noiseBuffer: null,
   muted: false,
 
   ensure() {
-    if (this.ctx) return;
+    if (this.muted) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
-      this.ctx = new AC();
-    } catch (e) {
-      this.ctx = null;
+      if (!this.ctx || this.ctx.state === 'closed') {
+        this.ctx = new AC();
+        this.master = null;
+        this.noiseBuffer = null;
+      }
+      const ctx = this.ctx;
+      if (!this.master) {
+        this.master = ctx.createGain();
+        this.master.connect(ctx.destination);
+      }
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        // 移动端切后台可能中断音频。保留重试机会，且不积压未解锁时的音效。
+        ctx.resume().catch(() => {});
+      }
+    } catch {
+      // 设备无音频输出时，玩法逻辑照常运行。
+      this.master = null;
     }
   },
 
-  tone(f0, f1, dur, type = 'square', vol = 0.08, delay = 0) {
-    this.ensure();
-    if (!this.ctx || this.muted) return;
-    try {
-      const t0 = this.ctx.currentTime + delay;
-      const o = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      o.type = type;
-      o.frequency.setValueAtTime(f0, t0);
-      o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t0 + dur);
-      g.gain.setValueAtTime(vol, t0);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-      o.connect(g);
-      g.connect(this.ctx.destination);
-      o.start(t0);
-      o.stop(t0 + dur + 0.03);
-    } catch (e) { /* 忽略音频错误 */ }
+  setMuted(value) {
+    this.muted = !!value;
+    try { window.localStorage.setItem('stickline.muted', this.muted ? '1' : '0'); } catch {}
+    if (this.muted) {
+      // 切断旧总线，重新开启时不会重播已经排队的通关旋律。
+      if (this.master) this.master.disconnect();
+      this.master = null;
+    } else {
+      this.ensure();
+    }
+    return this.muted;
   },
 
-  jump() { this.tone(230, 470, 0.16, 'square', 0.07); },
-  land() { this.tone(150, 70, 0.09, 'triangle', 0.09); },
-  coin() { this.tone(880, 880, 0.07, 'square', 0.06); this.tone(1318, 1318, 0.12, 'square', 0.06, 0.07); },
+  toggle() { return this.setMuted(!this.muted); },
+
+  // 采用短起音避免波形在零点以外突然开启，引入爆音。
+  play(source, output, time, dur, vol) {
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(vol, time + Math.min(0.006, dur / 4));
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    output.connect(gain);
+    gain.connect(this.master);
+    source.start(time);
+    source.stop(time + dur + 0.01);
+  },
+
+  tone(f0, f1, dur, type = 'sine', vol = 0.08, delay = 0) {
+    const ctx = this.ctx;
+    if (this.muted || !this.master || ctx.state !== 'running') return;
+    const at = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, at);
+    osc.frequency.exponentialRampToValueAtTime(f1, at + dur);
+    this.play(osc, osc, at, dur, vol);
+  },
+
+  // 共享一小段噪声，通过带通滤波器扫频，模拟风刃、碎冰、碰撞等瞬态声音。
+  sweep(f0, f1, dur, vol, delay = 0) {
+    const ctx = this.ctx;
+    if (this.muted || !this.master || ctx.state !== 'running') return;
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.5), ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const at = ctx.currentTime + delay;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(f0, at);
+    filter.frequency.exponentialRampToValueAtTime(f1, at + dur);
+    noise.connect(filter);
+    this.play(noise, filter, at, dur, vol);
+  },
+
+  jump() { this.tone(275, 620, 0.22, 'triangle', 0.095); },
+  land() {
+    this.sweep(660, 180, 0.11, 0.16);
+    this.tone(145, 62, 0.13, 'sine', 0.1);
+  },
+  coin() {
+    this.tone(880, 880, 0.28, 'sine', 0.07);
+    this.tone(1318, 1318, 0.36, 'sine', 0.055, 0.06);
+  },
   win() {
-    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.15, 'square', 0.06, i * 0.11));
+    [587, 740, 880, 988, 1175].forEach((f, i) => {
+      this.tone(f, f, i === 4 ? 1.1 : 0.55, 'sine', 0.09, i * 0.12);
+      this.tone(f / 2, f / 2, 0.4, 'triangle', 0.065, i * 0.12);
+    });
+  },
+  denied() { this.tone(168, 105, 0.18, 'triangle', 0.1); },
+  switch_() { this.tone(587, 880, 0.12, 'sine', 0.065); },
+  melee() {
+    this.sweep(3400, 550, 0.19, 0.21);
+    this.tone(670, 180, 0.14, 'triangle', 0.06);
   },
   wave() {
-    this.tone(320, 80, 0.22, 'triangle', 0.12);
-    this.tone(640, 160, 0.18, 'sine', 0.08, 0.02);
-  },
-  denied() {
-    this.tone(140, 90, 0.15, 'square', 0.07);
-  },
-  switch_() {
-    this.tone(520, 780, 0.06, 'square', 0.05);
+    this.tone(370, 740, 0.4, 'triangle', 0.1);
+    this.tone(1480, 1480, 0.36, 'sine', 0.052, 0.025);
   },
   wood() {
-    this.tone(900, 300, 0.18, 'sawtooth', 0.06);
+    this.sweep(940, 4800, 0.25, 0.23);
+    this.sweep(3900, 390, 0.32, 0.15, 0.08);
+    this.tone(1560, 460, 0.28, 'sine', 0.05);
   },
   water() {
-    this.tone(1400, 900, 0.12, 'sine', 0.09);
+    this.tone(880, 1760, 0.3, 'sine', 0.065);
+    this.tone(1318, 2636, 0.25, 'sine', 0.048, 0.06);
   },
   iceHit() {
-    this.tone(2000, 400, 0.15, 'square', 0.06);
-    this.tone(2600, 800, 0.1, 'sine', 0.05, 0.03);
+    this.sweep(6400, 580, 0.22, 0.24);
+    this.tone(1175, 1175, 0.24, 'sine', 0.065);
+    this.tone(1760, 1760, 0.32, 'sine', 0.047, 0.035);
   },
   fire() {
-    this.tone(180, 60, 0.3, 'sawtooth', 0.1);
-    this.tone(90, 40, 0.3, 'square', 0.08, 0.02);
+    this.sweep(1200, 120, 0.38, 0.28);
+    this.tone(185, 53, 0.4, 'sawtooth', 0.075);
+    this.tone(390, 100, 0.24, 'triangle', 0.08, 0.02);
   },
   earth() {
-    this.tone(200, 260, 0.2, 'triangle', 0.1);
-    this.tone(300, 400, 0.25, 'triangle', 0.07, 0.05);
-  },
-  hurt() {
-    this.tone(160, 60, 0.2, 'square', 0.1);
-    this.tone(90, 40, 0.25, 'sawtooth', 0.08, 0.02);
-  },
-  zombieDie() {
-    this.tone(300, 60, 0.3, 'sawtooth', 0.08);
+    this.tone(146, 146, 0.68, 'triangle', 0.13);
+    this.tone(220, 220, 0.55, 'sine', 0.1, 0.04);
+    this.tone(440, 440, 0.42, 'sine', 0.05, 0.08);
   },
   shieldHit() {
-    this.tone(180, 90, 0.15, 'triangle', 0.12);
-    this.tone(500, 250, 0.08, 'square', 0.05, 0.02);
+    this.sweep(2500, 480, 0.14, 0.18);
+    this.tone(293, 275, 0.26, 'triangle', 0.11);
+    this.tone(880, 880, 0.24, 'sine', 0.05);
+  },
+  hurt() {
+    this.sweep(1500, 230, 0.17, 0.24);
+    this.tone(180, 60, 0.28, 'sawtooth', 0.09);
+  },
+  zombieHit() {
+    this.sweep(2100, 240, 0.14, 0.19);
+    this.tone(210, 75, 0.16, 'triangle', 0.12);
+  },
+  zombieDie() {
+    this.sweep(870, 290, 0.24, 0.21);
+    this.tone(260, 52, 0.34, 'triangle', 0.13);
+  },
+  bossWindup() {
+    this.tone(110, 96, 0.5, 'triangle', 0.16);
+    this.tone(220, 324, 0.45, 'sawtooth', 0.055, 0.09);
   },
   death() {
-    this.tone(220, 40, 0.6, 'sawtooth', 0.12);
-    this.tone(150, 30, 0.8, 'square', 0.1, 0.1);
+    this.tone(196, 98, 0.86, 'triangle', 0.14);
+    this.tone(146, 73, 0.98, 'sine', 0.13, 0.13);
   },
-  toggle() { this.muted = !this.muted; return this.muted; },
 };
+
+try { ASG.Sfx.muted = window.localStorage.getItem('stickline.muted') === '1'; } catch {}

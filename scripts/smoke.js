@@ -4,46 +4,11 @@
  * 运行：node scripts/smoke.js
  * ============================================================ */
 'use strict';
-const fs = require('fs');
-const path = require('path');
+const { ASG, canvasStub, sim: run, noop } = require('./harness');
 
-const noop = () => {};
-const canvasStub = {
-  width: 960, height: 540,
-  clientWidth: 960, clientHeight: 540,
-  style: {},
-  getContext: () => new Proxy({}, {
-    get: (t, k) => {
-      if (k === 'measureText') return () => ({ width: 10 });
-      if (k === 'createLinearGradient' || k === 'createRadialGradient') {
-        return () => ({ addColorStop: noop });
-      }
-      return noop;
-    },
-    set: () => true,
-  }),
-};
-
-// 浏览器里 window 就是全局对象；Node 里手动桥接：window.ASG 与全局 ASG 指向同一对象
-global.ASG = {};
-global.window = {
-  addEventListener: noop,
-  devicePixelRatio: 1,
-  innerWidth: 960,
-  innerHeight: 540,
-  requestAnimationFrame: noop,
-  ASG: global.ASG,
-};
-global.document = { getElementById: () => canvasStub, addEventListener: noop };
-
-const root = path.join(__dirname, '..');
-for (const f of ['math.js', 'input.js', 'camera.js', 'sfx.js', 'particles.js',
-                 'stickman.js', 'scene.js', 'wave.js', 'skills.js', 'enemy.js', 'background.js', 'engine.js']) {
-  eval(fs.readFileSync(path.join(root, 'js', f), 'utf8'));
-}
-
-// —— 组装（与 main.js 相同的接线方式）——
+// 单独组装无敌人的测试场，隔离物理、收集和单个技能测试。
 const world = new ASG.Scene().build();
+world.enemies = [];
 const player = new ASG.Stickman(world.spawn.x, world.spawn.y);
 const engine = new ASG.Engine(canvasStub);
 engine.world = world;
@@ -52,15 +17,7 @@ engine.spiritTotal = world.spirits.length;
 engine.addEntity(player);
 for (const s of world.spirits) engine.addEntity(s);
 
-const STEPS = (s) => Math.round(s * 120);
-function sim(seconds, inputs = {}, press = {}) {
-  for (let i = 0; i < STEPS(seconds); i++) {
-    ASG.Input.down = { ...inputs };
-    if (i === 0) ASG.Input.pressedSet = { ...press };
-    engine.fixedUpdate(1 / 120);
-    ASG.Input.endFrame();
-  }
-}
+const sim = (...args) => run(engine, ...args);
 
 let failures = 0;
 function check(name, cond) {
@@ -103,6 +60,7 @@ check('落地后回到地面 (y=416 高地 或 466 平地)',
 check('落地后 onGround=true', player.onGround === true);
 
 // 4) 收集灵气（瞬移到灵气附近）：金色一个 + 蓝色一个，验证成分计数
+engine.reset();
 const sp1 = world.spirits[0];
 player.x = sp1.x;
 player.y = sp1.y - 16;
@@ -225,17 +183,17 @@ check('摆动脚在髋正下方附近（|x| < 3）', Math.abs(wpose2.legF.ex) < 
 
 // 13) 攻击技能：消耗金属性灵气释放金色光波（与 main.js 相同的接线）
 player.onEvent = (type) => {
-  if (type === 'attack') engine.tryAttack(player);
+  if (type === 'attack') return engine.tryAttack(player);
 };
+engine.reset();
 engine.spiritCounts.gold = 2;
-engine.spiritGot = 5;
 player.x = 500;
 player.y = 466;
 player.win = false;
 player.facing = 1; // 上一项测试改过 facing，重置为向右
 sim(0.1, {}, { attack: true }); // 按 J
 check('攻击生成金色光波', engine.entities.filter((e) => e instanceof ASG.GoldWave).length === 1);
-check('消耗 1 个金属性灵气', engine.spiritCounts.gold === 1 && engine.spiritGot === 4);
+check('消耗 1 个金属性灵气', engine.spiritCounts.gold === 1 && engine.spiritGot === 1);
 const wv = engine.entities.find((e) => e instanceof ASG.GoldWave);
 const wx0 = wv.x;
 sim(0.3);
@@ -249,23 +207,20 @@ sim(0.05, {}, { attack: true });
 check('无金属性灵气时不生成光波', engine.entities.filter((e) => e instanceof ASG.GoldWave).length === wavesBefore);
 check('灵气不足触发环闪烁', engine.ringFlash > 0);
 // 攻击动画计时
-check('攻击后推掌动画计时 > 0', player.attackT > 0);
+check('无灵气施法不锁定动作', player.attackT === 0);
 player.onEvent = null;
 
 // 14) 五行技能：X 切换 + 各属性释放对应技能
 player.onEvent = (type) => {
-  if (type === 'attack') engine.tryAttack(player);
+  if (type === 'attack') return engine.tryAttack(player);
 };
 player.x = 500;
 player.y = 466;
 player.win = false;
 player.facing = 1;
 engine.spiritCounts = { gold: 1, wood: 1, water: 1, fire: 1, earth: 1 };
-engine.spiritGot = 5;
 engine.currentSpirit = 'gold';
-const fireAll = () => engine.entities.filter((e) =>
-  e instanceof ASG.GoldWave || e instanceof ASG.WindBlade ||
-  e instanceof ASG.IcePillar || e instanceof ASG.FireLaser || e instanceof ASG.EarthShield).length;
+
 
 // X：gold → wood（gold 之后第一个有收集的是 wood）
 sim(0.05, {}, { switch: true });
@@ -274,8 +229,7 @@ sim(0.05, {}, { attack: true });
 check('木技能生成风刃并消耗木灵气', engine.entities.some((e) => e instanceof ASG.WindBlade) && engine.spiritCounts.wood === 0);
 
 // X：wood → water
-sim(0.05, {}, { switch: true });
-check('X 切换到水属性', engine.currentSpirit === 'water');
+check('用尽后自动切换到水属性', engine.currentSpirit === 'water');
 sim(0.05, {}, { attack: true });
 const pillar = engine.entities.find((e) => e instanceof ASG.IcePillar);
 check('水技能生成冰柱', !!pillar && engine.spiritCounts.water === 0);
@@ -283,12 +237,10 @@ sim(1.2);
 check('冰柱落地后消失', !engine.entities.some((e) => e instanceof ASG.IcePillar));
 
 // X：water → fire → earth
-sim(0.05, {}, { switch: true });
-check('X 切换到火属性', engine.currentSpirit === 'fire');
+check('用尽后自动切换到火属性', engine.currentSpirit === 'fire');
 sim(0.05, {}, { attack: true });
 check('火技能生成激光波并消耗火灵气', engine.entities.some((e) => e instanceof ASG.FireLaser) && engine.spiritCounts.fire === 0);
-sim(0.05, {}, { switch: true });
-check('X 切换到土属性', engine.currentSpirit === 'earth');
+check('用尽后自动切换到土属性', engine.currentSpirit === 'earth');
 sim(0.05, {}, { attack: true });
 const shield = engine.entities.find((e) => e instanceof ASG.EarthShield);
 check('土技能生成护盾并消耗土灵气', !!shield && engine.spiritCounts.earth === 0);
@@ -297,8 +249,7 @@ sim(3.2);
 check('护盾 3 秒后消失', !engine.entities.some((e) => e instanceof ASG.EarthShield));
 
 // X：earth → gold（循环回金）
-sim(0.05, {}, { switch: true });
-check('X 循环回金属性', engine.currentSpirit === 'gold');
+check('用尽后自动循环回金属性', engine.currentSpirit === 'gold');
 sim(0.05, {}, { attack: true });
 check('金技能生成光波并消耗金灵气', engine.entities.some((e) => e instanceof ASG.GoldWave) && engine.spiritCounts.gold === 0);
 sim(1.0);
@@ -325,6 +276,8 @@ player.onEvent = null;
 
 // 16) 丧尸：追逐、接触伤害、技能击杀、重力
 {
+  engine.reset();
+  engine.entities = [player]; // 单独验证伤害与技能消耗，避免测试移位时意外拾取灵气。
   // 追逐：丧尸从平地 300 走向玩家（120）
   const z1 = new ASG.Zombie(300, 466);
   engine.addEntity(z1);
@@ -335,7 +288,7 @@ player.onEvent = null;
   check('丧尸贴地（y≈468）', Math.abs(z1.y - 468) < 2);
   // 接触伤害：把丧尸放到玩家身边
   engine.spiritCounts.gold = 3;
-  engine.spiritGot = 5;
+  engine.spiritCounts.water = 2;
   z1.x = player.x - 18; z1.y = 466; z1.vx = 0; z1.attackCd = 0;
   sim(0.3);
   check('接触玩家消耗 1 个灵气', engine.spiritGot === 4);
@@ -360,7 +313,7 @@ player.onEvent = null;
   // 下坡贴地：丧尸从坡顶向左走下坡，不得穿透
   const z4 = new ASG.Zombie(740, 430);
   engine.addEntity(z4);
-  player.x = 300;
+  player.x = 400;
   sim(1.5);
   check('丧尸下坡贴地不穿透（y < 520）', z4.y < 520 && z4.onGround);
   // 清理丧尸，避免影响后续测试
@@ -373,8 +326,8 @@ player.onEvent = null;
   player.hp = player.maxHp; // 隔离前序测试（丧尸速度随机）留下的血量
   const shield = new ASG.EarthShield(player);
   engine.addEntity(shield);
-  engine.spiritCounts.gold = 2;
-  engine.spiritGot = 3;
+  engine.spiritCounts = { gold: 2, wood: 1, water: 0, fire: 0, earth: 0 };
+  engine.currentSpirit = 'gold';
   const zs = new ASG.Zombie(player.x - 20, player.y); // 丧尸在盾内（玩家身边）
   engine.addEntity(zs);
   zs.attackCd = 0;
@@ -397,7 +350,6 @@ player.onEvent = null;
   player.x = 500; player.y = 466; player.invuln = 0; player.facing = 1;
   player.hp = player.maxHp;
   engine.spiritCounts = { gold: 0, wood: 0, water: 0, fire: 0, earth: 2 };
-  engine.spiritGot = 2;
   engine.currentSpirit = 'earth';
   const zs2 = new ASG.Zombie(player.x - 20, player.y); // 贴身
   engine.addEntity(zs2);
@@ -415,8 +367,7 @@ player.onEvent = null;
   player.x = 500; player.y = 466; player.vx = 0; player.vy = 0; player.win = false; player.facing = 1;
   player.invuln = 0;
   player.hp = player.maxHp;
-  engine.spiritCounts.gold = 3;
-  engine.spiritGot = 3;
+  engine.spiritCounts = { gold: 3, wood: 0, water: 0, fire: 0, earth: 0 };
   engine.currentSpirit = 'gold';
   player.onEvent = (type) => { if (type === 'attack') engine.tryAttack(player); };
   // 施法中按住右键：x 应基本不动
@@ -450,13 +401,16 @@ player.onEvent = null;
   }
   check('一帧多步只触发一次攻击', attackCount === 1);
   player.onEvent = null;
-  // 源码结构：物理步循环内必须包含 endFrame
-  const src = fs.readFileSync(path.join(root, 'js', 'engine.js'), 'utf8');
-  const loopBody = src.slice(src.indexOf('while (this.acc'), src.indexOf('while (this.acc') + 400);
-  check('引擎物理步循环内含 endFrame（防双触发）', loopBody.includes('endFrame'));
+  ASG.Input.pressedSet = { attack: true };
+  player.onEvent = (type) => { if (type === 'attack') attackCount++; };
+  engine.advance(engine.step * 0.5);
+  check('高刷新率空帧保留按键', attackCount === 1 && ASG.Input.pressed('attack'));
+  engine.advance(engine.step * 3);
+  check('真实循环多步只消费一次按键', attackCount === 2 && !ASG.Input.pressed('attack'));
+  player.onEvent = null;
 }
 
-// 16) 下坡稳定性：从高地往左走下坡，着地帧占比应稳定（不抽搐）
+// 19) 下坡稳定性：从高地往左走下坡，着地帧占比应稳定（不抽搐）
 player.x = 950;
 player.y = 416;
 player.vx = 0; player.vy = 0;

@@ -1,32 +1,24 @@
-/* ============================================================
- * camera.js — 横向卷轴相机（平滑跟随 + 世界边界钳制）
- * ============================================================ */
+/** 横向跟随。相机、场景和碰撞都使用世界坐标，像素缩放仅在画布入口处理。 */
 window.ASG = window.ASG || {};
 
 ASG.Camera = class {
   constructor(viewW, viewH) {
-    this.x = 0;
-    this.y = 0;
+    this.x = this.y = 0;
     this.viewW = viewW;
     this.viewH = viewH;
   }
 
-  follow(tx, ty, dt) {
-    const targetX = tx - this.viewW * 0.45;
-    const targetY = Math.max(0, ty - this.viewH * 0.55);
-    const k = 1 - Math.pow(0.0015, dt); // 帧率无关的平滑系数
-    this.x += (targetX - this.x) * k;
-    this.y += (targetY - this.y) * k;
-  }
-
-  clampWorld(worldW, worldH) {
-    this.x = ASG.math.clamp(this.x, 0, Math.max(0, worldW - this.viewW));
-    this.y = ASG.math.clamp(this.y, 0, Math.max(0, worldH - this.viewH));
+  follow(player, world, dt) {
+    const right = Math.max(0, world.worldW - this.viewW);
+    const target = ASG.math.clamp(player.x - this.viewW * 0.41, 0, right);
+    // 重开与旋转屏幕直接定位。移动中使用固定时间步，避免跟随速度随刷新率变化。
+    this.x = dt ? ASG.math.lerp(this.x, target, 1 - Math.exp(-9 * dt)) : target;
+    this.y = Math.min(0, world.worldH - this.viewH) * 0.64;
   }
 
   apply(ctx) {
     ctx.save();
-    ctx.translate(-Math.round(this.x), -Math.round(this.y));
+    ctx.translate(-this.x, -this.y);
   }
 
   restore(ctx) {

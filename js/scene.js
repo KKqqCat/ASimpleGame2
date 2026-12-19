@@ -1,27 +1,45 @@
-/* ============================================================
- * scene.js — 场景：全部由线段构成（地形/平台），装饰为独立对象
- *
- * 扩展点：
- *   world.seg(x1,y1,x2,y2)   —— 任意加一条地形线（地面/平台/墙）
- *   world.add({draw(ctx, world)}) —— 任意加装饰
- *   world.addCoin(x, y)      —— 加金币
- * ============================================================ */
+/* 场景负责将关卡数据实例化，并提供碰撞查询。场景绘制见 scenery.js。 */
 window.ASG = window.ASG || {};
 
 ASG.Scene = class {
   constructor() {
-    this.worldW = 3200;
+    this.worldW = 0;
     this.worldH = 600;
     this.segments = [];
     this.decor = [];
     this.spirits = [];
-    this.spawn = { x: 120, y: 0 };
-    this.finish = { x: 3050, y: 0 };
+    this.enemies = [];
     this.time = 0;
   }
 
+  build(levelIndex = 0) {
+    const level = ASG.Levels[levelIndex];
+    if (!level || !Number.isInteger(levelIndex)) throw new RangeError('无效关卡 ' + levelIndex);
+    this.levelIndex = levelIndex;
+    this.name = level.name;
+    this.time = 0;
+    this.segments = [];
+    this.decor = [];
+    this.spirits = [];
+
+    const points = level.ground;
+    this.worldW = points[points.length - 1][0];
+    for (let i = 1; i < points.length; i++) {
+      this.seg(...points[i - 1], ...points[i]);
+    }
+    for (const [left, right, y] of level.platforms) this.seg(left, y, right, y, 'platform');
+    const floorY = (x, kind = 'ground') => this.raycastDown(x, 0, this.worldH, kind).y;
+    this.spawn = { x: level.spawnX, y: floorY(level.spawnX) - ASG.Stickman.radius };
+    this.finish = { x: level.finishX, y: floorY(level.finishX) };
+    this.enemies = level.enemies.map(([x, type, kind]) => ({
+      x, y: floorY(x, kind) - ASG.Zombie.radius(type), type,
+    }));
+    for (const [x, y, color] of level.spirits) this.addSpirit(x, y, color);
+    return this;
+  }
+
   seg(ax, ay, bx, by, kind = 'ground') {
-    this.segments.push({ ax, ay, bx, by, kind }); // kind: ground 地面 / platform 浮空平台
+    this.segments.push({ ax, ay, bx, by, kind });
     return this;
   }
 
@@ -36,19 +54,28 @@ ASG.Scene = class {
     return s;
   }
 
-  /** 圆 vs 所有线段：返回穿透最深的碰撞 {nx, ny, overlap} 或 null */
-  collideCircle(cx, cy, r) {
+  /**
+   * 查询圆与地形最深的接触点。水平移动只检测实地；
+   * 竖直移动传入上一步的脚底高度，向下穿过浮台上表面才会着地。
+   */
+  collideCircle(cx, cy, r, prevBottom) {
     let best = null;
     for (const s of this.segments) {
+      if (cx + r < Math.min(s.ax, s.bx) || cx - r > Math.max(s.ax, s.bx)) continue;
+      if (s.kind === 'platform') {
+        const feet = cy + r;
+        if (prevBottom === undefined || prevBottom > s.ay + 0.5 || feet < prevBottom ||
+            feet < s.ay || cx < s.ax || cx > s.bx) continue;
+        const overlap = feet - s.ay;
+        if (!best || overlap > best.overlap) best = { nx: 0, ny: -1, overlap, seg: s };
+        continue;
+      }
       const abx = s.bx - s.ax;
       const aby = s.by - s.ay;
       const len2 = abx * abx + aby * aby;
-      let t = len2 > 0 ? ((cx - s.ax) * abx + (cy - s.ay) * aby) / len2 : 0;
-      t = Math.max(0, Math.min(1, t));
-      const px = s.ax + abx * t;
-      const py = s.ay + aby * t;
-      const dx = cx - px;
-      const dy = cy - py;
+      const t = len2 > 0 ? ASG.math.clamp(((cx - s.ax) * abx + (cy - s.ay) * aby) / len2, 0, 1) : 0;
+      const dx = cx - (s.ax + abx * t);
+      const dy = cy - (s.ay + aby * t);
       const d2 = dx * dx + dy * dy;
       if (d2 >= r * r) continue;
       const d = Math.sqrt(d2);
@@ -60,301 +87,31 @@ ASG.Scene = class {
     return best;
   }
 
-  /**
-   * 从 (x, y) 正下方探测最近线段（用于下坡贴地吸附）
-   * 返回 { y, dist }（线段上对应点的 y 与距离），或 null
-   */
-  raycastDown(x, y, maxDist) {
+  /** 从 (x, y) 向下探测最近线段，半像素容差用于坡面吸附。 */
+  raycastDown(x, y, maxDist, kind) {
     let best = null;
     for (const s of this.segments) {
-      const xmin = Math.min(s.ax, s.bx);
-      const xmax = Math.max(s.ax, s.bx);
-      if (x < xmin - 0.01 || x > xmax + 0.01) continue;
+      if (kind && s.kind !== kind) continue;
+      if (x < Math.min(s.ax, s.bx) - 0.01 || x > Math.max(s.ax, s.bx) + 0.01) continue;
       const t = s.bx !== s.ax ? (x - s.ax) / (s.bx - s.ax) : 0;
       const sy = s.ay + (s.by - s.ay) * t;
       const dy = sy - y;
       if (dy >= -0.5 && dy <= maxDist && (!best || dy < best.dist)) {
-        best = { y: sy, dist: dy };
+        best = { y: sy, dist: dy, seg: s };
       }
     }
     return best;
   }
 
-  /** 关卡布局：想改地形就改这里（全线段，一眼看懂） */
-  build() {
-    const G = 480; // 起点地面高度
-    this.spawn = { x: 120, y: G - 14 };
-    this.finish = { x: 3050, y: G - 14 };
-
-    // —— 地形：平地 + 缓坡 + 高地 ——
-    this.seg(0, G, 520, G);
-    this.seg(520, G, 760, 430);     // 上坡
-    this.seg(760, 430, 3200, 430);  // 高地
-
-    // —— 浮空平台（都可跳上去）——
-    this.seg(1050, 330, 1300, 330, 'platform');
-    this.seg(1600, 360, 1800, 360, 'platform');
-    this.seg(1950, 300, 2150, 300, 'platform');
-    this.seg(2550, 360, 2700, 360, 'platform');
-
-    // —— 装饰（线条画工厂，见文件底部）——
-    this.add(ASG.Scene.sun(130, 95));
-    this.add(ASG.Scene.cloud(480, 150));
-    this.add(ASG.Scene.cloud(1500, 110));
-    this.add(ASG.Scene.cloud(2330, 160));
-    this.add(ASG.Scene.hill(-60, G, 420, 150));
-    this.add(ASG.Scene.hill(1500, 430, 520, 170));
-    this.add(ASG.Scene.hill(2600, 430, 600, 200));
-    this.add(ASG.Scene.tree(300, G));
-    this.add(ASG.Scene.tree(1380, 430));
-    this.add(ASG.Scene.tree(1830, 430));
-    this.add(ASG.Scene.tree(2300, 430));
-    this.add(ASG.Scene.tree(680, 430, 0.8));
-    this.add(ASG.Scene.tree(2900, 430, 0.9));
-    this.add(ASG.Scene.grassRow(40, 480, G, 40));
-    this.add(ASG.Scene.grassRow(820, 1500, 430, 46));
-    this.add(ASG.Scene.grassRow(2380, 3200, 430, 54));
-    this.add(ASG.Scene.rock(210, G, 1));
-    this.add(ASG.Scene.rock(430, G, 1.3));
-    this.add(ASG.Scene.rock(900, 430, 1.1));
-    this.add(ASG.Scene.rock(1550, 430, 0.9));
-    this.add(ASG.Scene.rock(2530, 430, 1.2));
-    this.add(ASG.Scene.rock(3000, 430, 1.4));
-    this.add(ASG.Scene.flower(150, G));
-    this.add(ASG.Scene.flower(365, G, '#7fb2ff'));
-    this.add(ASG.Scene.flower(860, 430, '#7fd8a4'));
-    this.add(ASG.Scene.flower(1450, 430, '#c79bff'));
-    this.add(ASG.Scene.flower(2470, 430, '#7fb2ff'));
-    this.add(ASG.Scene.flower(2860, 430, '#ff8a5c'));
-    this.add(ASG.Scene.flag(this.finish.x - 8, 430));
-
-    // —— 五色灵气（金木水火土，收集后计入灵气环成分）——
-    this.addSpirit(1150, 290, 'gold');
-    this.addSpirit(1700, 320, 'gold');
-    this.addSpirit(2050, 258, 'water');
-    this.addSpirit(880, 388, 'water');
-    this.addSpirit(940, 388, 'wood');
-    this.addSpirit(1000, 388, 'wood');
-    this.addSpirit(2400, 388, 'wood');
-    this.addSpirit(2460, 388, 'earth');
-    this.addSpirit(2625, 318, 'earth');
-    this.addSpirit(2520, 388, 'earth');
-    this.addSpirit(2920, 388, 'fire');
-    this.addSpirit(2980, 388, 'fire');
-
-    return this;
-  }
-
-  draw(ctx) {
-    // 地形：先画"土体"（粗暗线，体量感；地面厚、平台薄），再画亮色顶线
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#232d3f';
-    for (const s of this.segments) {
-      ctx.lineWidth = s.kind === 'platform' ? 7 : 11;
-      ctx.beginPath();
-      ctx.moveTo(s.ax, s.ay);
-      ctx.lineTo(s.bx, s.by);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = '#7e8b9c';
-    ctx.lineWidth = 3;
-    for (const s of this.segments) {
-      ctx.beginPath();
-      ctx.moveTo(s.ax, s.ay);
-      ctx.lineTo(s.bx, s.by);
-      ctx.stroke();
-    }
-    // 浮空平台支柱（两端小竖线，增加支撑感）
-    ctx.strokeStyle = '#4a5668';
-    ctx.lineWidth = 2.5;
-    for (const s of this.segments) {
-      if (s.kind === 'platform') {
-        ctx.beginPath();
-        ctx.moveTo(s.ax + 7, s.ay);
-        ctx.lineTo(s.ax + 7, s.ay + 15);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(s.bx - 7, s.by);
-        ctx.lineTo(s.bx - 7, s.by + 15);
-        ctx.stroke();
-      }
-    }
-    // 装饰
-    for (const d of this.decor) {
-      if (d.draw) d.draw(ctx, this);
-    }
-  }
-
-  // ---------- 装饰工厂（每个都是独立线条画，方便增删） ----------
-
-  static sun(x, y) {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.globalAlpha = 0.85;
-        ctx.strokeStyle = '#ffcf4d';
-        ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(x, y, 26, 0, Math.PI * 2); ctx.stroke();
-        for (let i = 0; i < 8; i++) {
-          const a = (i * Math.PI) / 4;
-          ctx.beginPath();
-          ctx.moveTo(x + Math.cos(a) * 32, y + Math.sin(a) * 32);
-          ctx.lineTo(x + Math.cos(a) * 40, y + Math.sin(a) * 40);
-          ctx.stroke();
-        }
-        ctx.restore();
-      },
-    };
-  }
-
-  static cloud(x, y) {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.globalAlpha = 0.6;
-        ctx.strokeStyle = '#5c6b84';
-        ctx.lineWidth = 2.5;
-        const cs = [[x, y, 15], [x + 16, y - 4, 11], [x - 16, y + 2, 10], [x + 2, y - 7, 13]];
-        for (const [cx, cy, cr] of cs) {
-          ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.stroke();
-        }
-        ctx.restore();
-      },
-    };
-  }
-
-  static hill(x, baseY, w, h) {
-    return {
-      draw(ctx) {
-        ctx.strokeStyle = '#2b3342';
-        ctx.lineWidth = 10;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x, baseY);
-        ctx.quadraticCurveTo(x + w / 2, baseY - h, x + w, baseY);
-        ctx.stroke();
-      },
-    };
-  }
-
-  static tree(x, baseY, s = 1) {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.translate(x, baseY);
-        ctx.scale(s, s);
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = '#7a5b3a';
-        ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -46); ctx.stroke();
-        ctx.strokeStyle = '#4c7a52';
-        ctx.lineWidth = 2.5;
-        ctx.fillStyle = 'rgba(76,122,82,0.16)';
-        const blobs = [[0, -60, 17], [-12, -49, 12], [13, -49, 12]];
-        for (const [bx, by, br] of blobs) {
-          ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        }
-        ctx.restore();
-      },
-    };
-  }
-
-  static rock(x, y, s = 1) {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.strokeStyle = '#5d6b7d';
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.6;
-        ctx.beginPath();
-        ctx.moveTo(x - 10 * s, y);
-        ctx.lineTo(x - 4 * s, y - 7 * s);
-        ctx.lineTo(x + 3 * s, y - 9 * s);
-        ctx.lineTo(x + 9 * s, y - 3 * s);
-        ctx.lineTo(x + 12 * s, y);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
-      },
-    };
-  }
-
-  static flower(x, y, color = '#ff8a5c') {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.strokeStyle = '#5d6b7d';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x, y - 8);
-        ctx.stroke();
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(x, y - 10, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      },
-    };
-  }
-
-  static grassRow(x0, x1, y, step) {
-    return {
-      draw(ctx) {
-        ctx.save();
-        ctx.strokeStyle = '#5d6b7d';
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.55;
-        for (let x = x0; x <= x1; x += step) {
-          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 2, y - 7); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(x + 6, y); ctx.lineTo(x + 7, y - 5); ctx.stroke();
-        }
-        ctx.restore();
-      },
-    };
-  }
-
-  static flag(x, baseY) {
-    return {
-      draw(ctx, world) {
-        const t = world.time;
-        ctx.strokeStyle = '#9aa7b8';
-        ctx.lineWidth = 3;
-        ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(x, baseY); ctx.lineTo(x, baseY - 72); ctx.stroke();
-        const wv = Math.sin(t * 4) * 3;
-        ctx.fillStyle = 'rgba(255,207,77,0.9)';
-        ctx.beginPath();
-        ctx.moveTo(x, baseY - 72);
-        ctx.lineTo(x + 34, baseY - 66 + wv);
-        ctx.lineTo(x + 30, baseY - 50 + wv);
-        ctx.lineTo(x, baseY - 56);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#ffcf4d';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = '#ffcf4d';
-        ctx.font = '11px ui-monospace, Menlo, monospace';
-        ctx.textAlign = 'left';
-        ctx.fillText('GOAL', x - 22, baseY - 80);
-      },
-    };
+  draw(ctx, camera) {
+    ASG.Scenery.draw(ctx, this, camera);
+    for (const d of this.decor) if (d.draw) d.draw(ctx, this);
   }
 };
 
-/**
- * 实体示例：五色灵气（五行：金木水火土）
- * 每种属性一种灵气，收集后计入火柴人的灵气成分；
- * 最简单的实体 = update(dt, engine) + draw(ctx)。
- */
 ASG.Spirit = class {
   static colors = {
-    gold:  '#ffcf4d', // 金
-    wood:  '#7fd8a4', // 木（青绿）
-    water: '#7fb2ff', // 水（蓝）
-    fire:  '#ff8a5c', // 火（赤）
-    earth: '#d0a05a', // 土（土黄）
+    gold: '#ffcf4d', wood: '#7fd8a4', water: '#7fb2ff', fire: '#ff8a5c', earth: '#d0a05a',
   };
   static names = { gold: '金', wood: '木', water: '水', fire: '火', earth: '土' };
   static order = ['gold', 'wood', 'water', 'fire', 'earth'];
@@ -365,34 +122,98 @@ ASG.Spirit = class {
     this.r = 9;
     this.color = ASG.Spirit.colors[color] ? color : 'gold';
     this.taken = false;
-    this.time = Math.random() * 10;
   }
 
   update(dt, engine) {
-    this.time += dt;
-    if (this.taken) return;
     const p = engine.player;
-    if (p && !p.win && Math.hypot(p.x - this.x, p.y - this.y) < p.r + this.r + 2) {
+    if (this.taken || !p || p.win) return;
+    // 以固定中心判定，浮动仅用于绘制，避免在同一路线偶尔漏捡。
+    const dx = p.x - this.x;
+    const dy = p.y - this.y;
+    const reach = p.r + this.r + 3;
+    if (dx * dx + dy * dy < reach * reach) {
       this.taken = true;
       engine.collectSpirit(this);
     }
   }
 
-  draw(ctx) {
+  /** 图纹和颜色同时标识五行，原点在图纹中心。 */
+  static drawGlyph(ctx, color, radius) {
+    ctx.save();
+    ctx.scale(radius / 8, radius / 8);
+    ctx.fillStyle = ASG.Spirit.colors[color];
+    ctx.beginPath();
+    switch (color) {
+      case 'gold':
+        ctx.moveTo(0, -8); ctx.lineTo(6, 0); ctx.lineTo(0, 8); ctx.lineTo(-6, 0);
+        ctx.moveTo(0, -3); ctx.lineTo(-2, 0); ctx.lineTo(0, 3); ctx.lineTo(2, 0);
+        break;
+      case 'wood':
+        ctx.moveTo(-5, 6);
+        ctx.quadraticCurveTo(-10, -4, 6, -7);
+        ctx.quadraticCurveTo(7, 5, -3, 6);
+        ctx.lineTo(3, -3);
+        break;
+      case 'water':
+        ctx.moveTo(0, -8); ctx.bezierCurveTo(1, -5, 6, -1, 6, 2);
+        ctx.arc(0, 2, 6, 0, Math.PI);
+        ctx.quadraticCurveTo(-6, -1, 0, -8);
+        break;
+      case 'fire':
+        ctx.moveTo(-2, 7);
+        ctx.quadraticCurveTo(-9, 4, -5, -4);
+        ctx.quadraticCurveTo(-5, -1, -3, -1);
+        ctx.quadraticCurveTo(1, -5, -1, -8);
+        ctx.bezierCurveTo(6, -5, 9, 5, 2, 7);
+        ctx.quadraticCurveTo(3, 3, 0, 1);
+        ctx.quadraticCurveTo(-3, 4, -2, 7);
+        break;
+      case 'earth':
+        ctx.moveTo(-8, 5); ctx.lineTo(-2, -7); ctx.lineTo(1, 0);
+        ctx.lineTo(4, -4); ctx.lineTo(8, 5);
+        break;
+    }
+    ctx.closePath();
+    ctx.fill('evenodd');
+    ctx.restore();
+  }
+
+  draw(ctx, engine) {
     if (this.taken) return;
-    const bob = Math.sin(this.time * 3 + this.x * 0.05) * 3;
-    const y = this.y + bob;
+    const cam = engine?.camera;
+    if (cam && (this.x < cam.x - 32 || this.x > cam.x + cam.viewW + 32)) return;
+    const time = engine?.reducedMotion ? 0 : engine?.time || 0;
+    const phase = time * 2.8 + this.x * 0.05;
     const c = ASG.Spirit.colors[this.color];
     ctx.save();
-    ctx.globalAlpha = 0.9;
+    ctx.translate(this.x, this.y + Math.sin(phase) * 2.5);
+
+    const glow = ctx.createRadialGradient(0, 0, 8, 0, 0, 28);
+    glow.addColorStop(0, c + '88');
+    glow.addColorStop(1, c + '00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-28, -28, 56, 56);
+    ctx.beginPath();
+    ctx.arc(0, 0, 10.5, 0, ASG.math.TAU);
+    ctx.fillStyle = '#0a1e2e';
+    ctx.fill();
     ctx.strokeStyle = c;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(this.x, y, this.r, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(this.x, y, 4.5, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = c;
-    ctx.beginPath(); ctx.arc(this.x, y, 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.stroke();
+    ASG.Spirit.drawGlyph(ctx, this.color, 7.2);
+
+    // 两段游动的弧光，后随一点流萤。
+    ctx.rotate(phase * 0.46);
+    ctx.lineWidth = 0.85;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 13.5, -0.8, 0.55);
+      ctx.stroke();
+      ctx.fillStyle = '#fffceb';
+      ctx.fillRect(10.4, 5.8, 2.5, 2.5);
+      ctx.rotate(Math.PI);
+    }
     ctx.restore();
   }
 };

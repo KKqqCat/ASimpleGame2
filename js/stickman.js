@@ -1,62 +1,24 @@
-/* ============================================================
- * stickman.js — 主角：四肢可动的火柴人
- *
- * 动画 = 程序化姿态（脚/手的目标点）+ 双骨骼 IK（膝盖/肘弯向）
- * 状态：idle | walk | jump | fall | win
- *
- * 扩展点：想加新动作（比如滑铲、挥拳）→ 在 computePose 的
- * switch 里加一个 case，定义手脚目标点即可。
- * ============================================================ */
+/* 主角。物理与输入使用固定步长，骨架、围巾与剑术姿态只改变画面。 */
 window.ASG = window.ASG || {};
 
 ASG.Stickman = class {
+  static radius = 14;
+
   constructor(x, y) {
-    this.x = x;              // 髋部位置 = 物理圆圆心
-    this.y = y;
-    this.r = 14;             // 物理碰撞半径
-    this.vx = 0;
-    this.vy = 0;
-    this.facing = 1;         // 1 右 / -1 左
-    this.state = 'idle';
-    this.phase = 0;          // 行走相位（驱动摆臂摆腿）
-    this.time = 0;
-    this.onGround = false;
-    this.coyote = 0;
-    this.jumpBuf = 0;
-    this.win = false;
-    this.onEvent = null;     // 事件出口：jump / land / step / win
-    this._stepT = 0;
-    this.leanVis = 0;        // 前倾角的平滑值（视觉过渡用）
-    this.hipLift = 0;        // 站立时髋部抬升量（腿伸直站直，平滑过渡）
-    this.attackT = 0;        // 攻击动画计时（>0 时双手呈推掌姿态）
-    this.invuln = 0;         // 受击无敌帧（>0 时免伤且闪烁）
-    this.maxHp = 100;        // 最大血量
-    this.hp = 100;           // 当前血量（受击 -25，归零死亡重置关卡）
-
-    // 身体比例（像素）：腿长与髋-脚距（≈16px）匹配 → 站立时膝盖自然微屈
+    this.r = ASG.Stickman.radius; // 髋部为物理圆圆心
+    this.maxHp = 100;
+    this.onEvent = null;
     this.prop = {
-      headR: 7,
-      neckY: -16,
-      shoulderY: -13,
-      thigh: 9.5,
-      shin: 9.5,
-      upperArm: 9,
-      foreArm: 8,
+      headR: 7, neckY: -16, shoulderY: -13,
+      thigh: 9.5, shin: 9.5, upperArm: 9, foreArm: 8,
     };
-
-    // 手感参数（扩展点：调数值即可改手感）
     this.physics = {
-      maxSpeed: 260,
-      accel: 2400,
-      airAccel: 1500,
-      friction: 2200,
-      gravity: 1500,
-      jumpV: 620,
-      jumpCut: 240,
-      maxFall: 900,
-      coyoteTime: 0.1,
-      jumpBuffer: 0.12,
+      maxSpeed: 260, accel: 2400, airAccel: 1500, friction: 2200,
+      gravity: 1500, jumpV: 620, jumpCut: 240, maxFall: 900,
+      coyoteTime: 0.1, jumpBuffer: 0.12,
     };
+    this.scarf = Array.from({ length: 9 }, () => ({ angle: 0 }));
+    this.reset({ x, y });
   }
 
   reset(spawn) {
@@ -66,321 +28,430 @@ ASG.Stickman = class {
     this.vy = 0;
     this.facing = 1;
     this.state = 'idle';
+    this.time = 0;
     this.phase = 0;
     this.onGround = false;
+    this.slope = 0;
+    this.shadowDist = 0;
     this.coyote = 0;
     this.jumpBuf = 0;
     this.win = false;
-    this._stepT = 0;
-    this.leanVis = 0;
-    this.hipLift = 0;
-    this.attackT = 0;
-    this.invuln = 0;
     this.hp = this.maxHp;
+    this.invuln = 0;
+    this.attackT = 0;
+    this.stopMelee();
+    this.landT = 0;
+    this.leanVis = 0;
+    this.hipLift = -4;
+    this.scarfPhase = 0;
+    this.updateScarf(0, true);
   }
 
   emit(type, data) {
-    if (this.onEvent) this.onEvent(type, data);
+    if (this.onEvent) return this.onEvent(type, data);
+  }
+
+  stopMelee() {
+    if (this.swing) this.swing.dead = true;
+    this.swing = null;
+    this.meleeBuf = this.combo = this.comboT = 0;
+  }
+
+  finish() {
+    if (this.win) return;
+    this.win = true;
+    this.state = 'win';
+    this.stopMelee();
+    this.attackT = this.invuln = this.landT = 0;
+    this.vx = this.jumpBuf = this.coyote = 0;
+    this.vy = Math.max(0, this.vy);
+    this.emit('win');
+  }
+
+  // 结算时停用输入与战斗。空中冲线后自然落地，避免角色悬在半空。
+  idle(dt, world) {
+    this.time += dt;
+    if (this.win && !this.onGround && world) {
+      this.vy = Math.min(this.physics.maxFall, this.vy + this.physics.gravity * dt);
+      this.collide(dt, world);
+      this.trackShadow(world);
+    }
+    this.leanVis *= Math.exp(-dt * 12);
+    this.hipLift += (-4 - this.hipLift) * Math.min(1, dt * 10);
+    this.updateScarf(dt);
   }
 
   update(dt, engine) {
-    const input = engine.input;
-    const P = this.physics;
+    if (this.win) return this.idle(dt, engine.world);
     this.time += dt;
-
-    if (this.win) return; // 通关后只播放胜利动画
-
-    // 攻击技能（J）：边沿触发 → 抛事件给引擎（消耗灵气/生成光波在 main 接线）
-    if (input.pressed('attack')) {
-      this.attackT = 0.3;
-      this.emit('attack');
-    }
-    this.attackT = Math.max(0, this.attackT - dt);
     this.invuln = Math.max(0, this.invuln - dt);
+    this.landT = Math.max(0, this.landT - dt);
+    const input = engine.input;
+    const axis = Number(input.isDown('right')) - Number(input.isDown('left'));
+    this.combat(dt, engine, axis);
+    this.move(dt, engine.world, input, this.attackT > 0 ? 0 : axis);
+    this.animate(dt);
+  }
 
-    // 施法定身：释放技能期间不能走动/转向（水平输入失效，靠摩擦减速），也不能起跳
-    const casting = this.attackT > 0;
-    const axis = casting ? 0
-      : (input.isDown('right') ? 1 : 0) - (input.isDown('left') ? 1 : 0);
+  combat(dt, engine, axis) {
+    const { input } = engine;
+    this.attackT = Math.max(0, this.attackT - dt);
+    this.comboT = Math.max(0, this.comboT - dt);
+    this.meleeBuf = input.pressed('melee') ? 0.11 : Math.max(0, this.meleeBuf - dt);
+    if (this.swing?.dead) this.swing = null;
 
-    // ---- 水平移动（地面加速度 > 空中加速度）----
-    if (axis !== 0) {
-      const a = (this.onGround ? P.accel : P.airAccel) * dt;
-      this.vx = Math.max(-P.maxSpeed, Math.min(P.maxSpeed, this.vx + axis * a));
-      this.facing = axis;
+    // 同一帧按方向与出招时朝新方向出招。挥剑前半段只锁朝向，可自由跑跳。
+    if (axis && this.attackT === 0 && !this.swing?.active) this.facing = axis;
+    if (input.pressed('attack') && this.emit('attack') !== false) {
+      this.attackT = 0.3;
+      this.jumpBuf = 0;
+      this.stopMelee();
+    }
+    if (this.attackT > 0 || this.swing) return;
+    if (!this.meleeBuf && !input.isDown('melee')) return;
+
+    this.combo = this.comboT > 0 && this.combo === 1 ? 2 : 1;
+    this.comboT = 0.62;
+    this.meleeBuf = 0;
+    this.swing = new ASG.Melee(this, this.combo);
+    engine.addEntity(this.swing);
+    this.emit('melee', { combo: this.combo });
+  }
+
+  move(dt, world, input, axis) {
+    const P = this.physics;
+    if (axis) {
+      const a = this.onGround ? P.accel : P.airAccel;
+      this.vx = ASG.math.clamp(this.vx + axis * a * dt, -P.maxSpeed, P.maxSpeed);
     } else {
       const f = (this.onGround ? P.friction : 500) * dt;
-      if (Math.abs(this.vx) <= f) this.vx = 0;
-      else this.vx -= Math.sign(this.vx) * f;
+      this.vx = Math.sign(this.vx) * Math.max(0, Math.abs(this.vx) - f);
     }
 
-    // ---- 跳跃（土狼时间 + 输入缓冲，手感关键）----
-    if (input.pressed('jump') && !casting) this.jumpBuf = P.jumpBuffer;
-    if (this.onGround) this.coyote = P.coyoteTime;
-    else this.coyote = Math.max(0, this.coyote - dt);
-    this.jumpBuf = Math.max(0, this.jumpBuf - dt);
+    if (input.pressed('jump') && !this.attackT) this.jumpBuf = P.jumpBuffer;
+    else this.jumpBuf = Math.max(0, this.jumpBuf - dt);
+    this.coyote = this.onGround ? P.coyoteTime : Math.max(0, this.coyote - dt);
 
-    // ---- 重力 ----
     this.vy = Math.min(P.maxFall, this.vy + P.gravity * dt);
-
-    // ---- 积分 + 碰撞（先 X 后 Y，圆 vs 线段）----
-    const wasGround = this.onGround;
-    this.onGround = false;
-
-    this.x += this.vx * dt;
-    let hit = engine.world.collideCircle(this.x, this.y, this.r);
-    if (hit) {
-      this.x += hit.nx * hit.overlap;
-      if (Math.abs(hit.nx) > 0.6) this.vx = 0; // 撞墙
-    }
-
-    this.y += this.vy * dt;
-    hit = engine.world.collideCircle(this.x, this.y, this.r);
-    if (hit) {
-      this.y += hit.ny * hit.overlap;
-      if (hit.ny < -0.5 && this.vy > 0) {
-        // 落地
-        this.onGround = true;
-        const impact = this.vy;
-        this.vy = 0;
-        if (impact > 340) this.emit('land', { impact });
-      } else if (hit.ny > 0.5 && this.vy < 0) {
-        this.vy = 0; // 顶头
-      } else if (Math.abs(hit.nx) > 0.6) {
-        this.vx = 0;
-      }
-    }
-
-    // ---- 下坡吸附：坡面下降快于重力时圆会短暂悬空， ----
-    // 用脚下探测保持贴地，避免 onGround 反复丢失导致姿态在 walk/fall 间抽搐
-    if (!this.onGround && this.vy >= 0) {
-      const down = engine.world.raycastDown(this.x, this.y + this.r, 4);
-      if (down) {
-        this.y = down.y - this.r;
-        this.onGround = true;
-        this.vy = 0;
-      }
-    }
-
-    // ---- 起跳 ----
-    if (this.jumpBuf > 0 && this.coyote > 0) {
+    this.collide(dt, world);
+    // 允许落地当帧消费跳跃缓冲，也允许离开边缘后短暂起跳。
+    if (this.jumpBuf > 0 && (this.onGround || this.coyote > 0)) {
       this.vy = -P.jumpV;
       this.onGround = false;
-      this.coyote = 0;
-      this.jumpBuf = 0;
+      this.jumpBuf = this.coyote = this.landT = 0;
       this.emit('jump');
     }
-    // 松键削高：按得越短跳得越矮
     if (!input.isDown('jump') && this.vy < -P.jumpCut) this.vy = -P.jumpCut;
+    this.trackShadow(world);
 
-    // ---- 动画状态机 ----
-    if (!this.onGround) {
-      this.state = this.vy < -40 ? 'jump' : 'fall';
-    } else {
-      this.state = Math.abs(this.vx) > 30 ? 'walk' : 'idle';
-      if (this.state === 'walk') {
-        const ratio = Math.min(1, Math.abs(this.vx) / P.maxSpeed);
-        const stride = 8 + 11 * ratio; // 与 computePose 的半步幅保持一致
-        // 相位与位移挂钩：每迈一步（相位 π）髋前进 2*stride → 脚锁定，视觉上不滑步
-        this.phase += (Math.abs(this.vx) * dt * Math.PI) / (2 * stride);
-        // 快跑时扬尘
-        this._stepT -= dt;
-        if (ratio > 0.7 && this._stepT <= 0) {
-          this._stepT = 0.22;
-          this.emit('step');
-        }
-      }
-    }
-
-    // 前倾角平滑：跑动前倾、停止回正，避免姿态突变
-    const leanTarget = this.state === 'walk'
-      ? 0.12 * Math.min(1, Math.abs(this.vx) / P.maxSpeed)
-      : 0;
-    this.leanVis += (leanTarget - this.leanVis) * Math.min(1, dt * 12);
-
-    // 髋抬升平滑：站立时髋部上移 4px → 髋-脚距 ≈ 腿长 → 腿伸直站直（不再半蹲）
-    const liftTarget = (this.state === 'idle' || this.state === 'win') ? -4 : 0;
-    this.hipLift += (liftTarget - this.hipLift) * Math.min(1, dt * 10);
-
-    // 安全网：掉出世界则回到出生点
-    if (this.y > engine.world.worldH + 120) {
-      this.x = engine.world.spawn.x;
-      this.y = engine.world.spawn.y;
-      this.vx = 0;
-      this.vy = 0;
+    if (this.y > world.worldH + 120) {
+      this.x = world.spawn.x;
+      this.y = world.spawn.y;
+      this.vx = this.vy = this.coyote = this.jumpBuf = 0;
     }
   }
 
-  /**
-   * 计算当前姿态：返回躯干、头与四肢的关节位置（局部坐标，+x = 面朝方向）
-   * 动画本质 = 给手和脚定目标点，IK 解出肘/膝。
-   */
+  trackShadow(world) {
+    this.shadowDist = this.onGround ? 0 : world.raycastDown(this.x, this.y + this.r, 175)?.dist;
+  }
+
+  collide(dt, world) {
+    this.x += this.vx * dt;
+    const wall = world.collideCircle(this.x, this.y, this.r);
+    if (wall && Math.abs(wall.nx) > 0.6) {
+      this.x += wall.nx * wall.overlap;
+      this.vx = 0;
+    }
+    const bounded = ASG.math.clamp(this.x, this.r, world.worldW - this.r);
+    if (bounded !== this.x) {
+      this.x = bounded;
+      this.vx = 0;
+    }
+
+    const prevBottom = this.y + this.r;
+    const impact = this.vy;
+    this.y += this.vy * dt;
+    // 平台仅在从上方下落时接住玩家。斜坡沿 Y 轴消除穿透，水平速度不受影响。
+    const hit = world.collideCircle(this.x, this.y, this.r, prevBottom);
+    let floor;
+    if (hit && Math.abs(hit.ny) >= 0.6) {
+      this.y += hit.overlap / hit.ny;
+      if (hit.ny < 0 && this.vy >= 0) floor = hit;
+      else if (hit.ny > 0 && this.vy < 0) this.vy = 0;
+    }
+    // 下坡时地面下降得比重力更快，向下探测几像素以保持接地。
+    if (!floor && this.vy >= 0) {
+      floor = world.raycastDown(this.x, this.y + this.r, 4);
+      if (floor) this.y = floor.y - this.r;
+    }
+    this.onGround = !!floor;
+    this.slope = 0;
+    if (!floor) return;
+    this.vy = 0;
+    const seg = floor.seg;
+    if (seg && seg.ax !== seg.bx) this.slope = (seg.by - seg.ay) / (seg.bx - seg.ax);
+    if (!this.win && impact > 340) {
+      this.landT = 0.12;
+      this.emit('land', { impact });
+    }
+  }
+
+  get speedRatio() { return Math.min(1, Math.abs(this.vx) / this.physics.maxSpeed); }
+  get stride() { return 8 + 11 * this.speedRatio; }
+  get halfStance() { return 0.5 - 0.225 * this.speedRatio; }
+
+  animate(dt) {
+    const speed = this.speedRatio;
+    this.state = this.onGround ? (Math.abs(this.vx) > 30 ? 'walk' : 'idle')
+      : (this.vy < -40 ? 'jump' : 'fall');
+    if (this.state === 'walk') {
+      // 扬尘跟随脚掌离地的瞬间。挥剑时可以倒退，步态相位也随之反向。
+      const offset = this.vx * this.facing * dt * Math.PI / (2 * this.stride);
+      const toeOff = Math.PI * (0.5 + this.halfStance);
+      const before = this.phase % Math.PI;
+      this.phase = (this.phase + offset + ASG.math.TAU) % ASG.math.TAU;
+      if (speed > 0.7 && before < toeOff && before + offset >= toeOff) this.emit('step');
+    }
+    const lean = this.state === 'walk' ? 0.12 * speed * Math.sign(this.vx) * this.facing : 0;
+    this.leanVis += (lean - this.leanVis) * Math.min(1, dt * 12);
+    const lift = this.state === 'idle' ? -4 : 0;
+    this.hipLift += (lift - this.hipLift) * Math.min(1, dt * 10);
+    this.updateScarf(dt);
+  }
+
+  // 每节丝带保持定长。末端的转向延迟较长，因此转身时不会跟着身体瞬间翻面。
+  updateScarf(dt, snap = false) {
+    const speed = this.state === 'walk' ? this.speedRatio : 0;
+    const drop = 0.39 - 0.49 * speed - ASG.math.clamp(this.vy / 530, -0.6, 1);
+    this.scarfPhase = (this.scarfPhase + dt * (5 + 4 * speed)) % ASG.math.TAU;
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < this.scarf.length; i++) {
+      const point = this.scarf[i];
+      const t = (i + 1) / this.scarf.length;
+      const wind = Math.sin(this.scarfPhase - t * 7) * (0.32 + 0.28 * t);
+      const angle = drop + wind;
+      const target = this.facing > 0 ? angle : Math.PI - angle;
+      point.angle = snap ? target : ASG.math.lerp(point.angle, target, Math.min(1, dt * (30 - 21 * t)));
+      const dx = -Math.cos(point.angle);
+      const dy = Math.sin(point.angle);
+      const width = 2.5 - t * 1.1;
+      point.x = x += dx * 3.7;
+      point.y = y += dy * 3.7;
+      point.nx = -dy * width;
+      point.ny = dx * width;
+    }
+  }
+
+  // 支撑期的脚与地面相对静止。跑快时缩短支撑期，避免腿长不足造成滑步。
+  stepFoot(u) {
+    const half = this.halfStance;
+    const y = this.r + 1;
+    if (Math.abs(u - 0.5) <= half) return { x: this.stride * (1 - 2 * u), y };
+    if (u < 0.5) u += 2;
+    const a = Math.PI * (u - 0.5 - half) / (2 - 2 * half);
+    return {
+      x: -2 * this.stride * half * Math.cos(a) - 1.4 * Math.sin(2 * a),
+      y: y - Math.sin(a) * (3 + 4 * this.speedRatio),
+    };
+  }
+
+  // 先沿坡面摆放脚掌，再反向旋转抵消身体前倾。
+  groundFoot(foot) {
+    const c = Math.cos(this.leanVis);
+    const s = Math.sin(this.leanVis);
+    const x = foot.x;
+    const y = foot.y + this.slope * x * this.facing;
+    foot.x = x * c + y * s;
+    foot.y = y * c - x * s;
+  }
+
   computePose() {
     const p = this.prop;
-    const ratio = Math.min(1, Math.abs(this.vx) / this.physics.maxSpeed);
-    const groundOff = this.r + 1; // 站立时脚底的局部 y
+    const speed = this.speedRatio;
+    const ground = this.r + 1;
+    const walking = this.state === 'walk';
+    const swing = !this.win && this.hp > 0 && this.swing?.dir === this.facing ? this.swing : null;
+    const weight = swing?.weight || 0;
+    const bob = walking ? -Math.abs(Math.cos(this.phase)) * 1.2 * speed
+      : (this.state === 'idle' || this.win ? Math.sin(this.time * 2.4) * 0.65 : 0);
+    const hipY = this.hipLift + bob + 2.6 * Math.sin(this.landT / 0.12 * Math.PI) + weight * 1.9;
 
-    // 呼吸/步态起伏：idle 微微呼吸；walk 时髋随步态上下（迈步中间最高）
-    let bob = 0;
-    if (this.state === 'idle' || this.state === 'win') bob = Math.sin(this.time * 2.4) * 0.7;
-    else if (this.state === 'walk') bob = -Math.abs(Math.sin(this.phase)) * 1.6 * ratio;
-
-    // 髋部最终高度 = 站立抬升（平滑）+ 呼吸/步态起伏；
-    // 手目标 y 需跟随髋（否则手臂会被 IK 拉弯），脚目标固定贴地（髋抬高后腿自然伸直）
-    const hipY = this.hipLift + bob;
-
-    // 默认姿态：挺拔站立（脚距与肩同宽、腿伸直、手臂自然下垂在体侧）
-    let f1 = { x: 3.5, y: groundOff };
-    let f2 = { x: -3.5, y: groundOff };
+    let f1 = { x: 3.5 + 5 * weight, y: ground };
+    let f2 = { x: -3.5 - 4 * weight, y: ground };
     let h1 = { x: 4, y: 6 + hipY };
     let h2 = { x: 0, y: 6 + hipY };
-
     switch (this.state) {
       case 'walk': {
-        // 参数化步态（脚锁定）：支撑期脚相对地面静止（不滑步），
-        // 摆动期从身后抬脚摆到身前；步幅/抬腿/摆臂随速度增强
-        const stride = 8 + 11 * ratio;  // 半步幅（与 update 的相位推进保持一致）
-        const lift = 2.5 + 3 * ratio;   // 抬腿高度
-        const swing = 4 + 4 * ratio;    // 摆臂幅度
         const ph = this.phase;
-        const step = (u) => {
-          if (u < 1) return { x: stride * (1 - 2 * u), y: groundOff }; // 支撑：脚随髋后退（锁定）
-          const v = u - 1;                                             // 摆动 0..1
-          return { x: stride * (2 * v - 1), y: groundOff - Math.sin(v * Math.PI) * lift };
-        };
-        const u1 = (ph % ASG.math.TAU) / Math.PI;
-        const u2 = ((ph + Math.PI) % ASG.math.TAU) / Math.PI;
-        f1 = step(u1);
-        f2 = step(u2);
-        // 摆臂：前手与后腿同相（对侧同步），屈臂在腰腹高度前后摆
-        h1 = { x: 5 + Math.sin(ph) * swing, y: -8 + hipY };
-        h2 = { x: 1 - Math.sin(ph) * swing * 0.9, y: -8 + hipY };
+        f1 = this.stepFoot(ph / Math.PI);
+        f2 = this.stepFoot((ph + Math.PI) % ASG.math.TAU / Math.PI);
+        const sway = -Math.cos(ph) * (5 + 5 * speed);
+        h1 = { x: 4 + sway, y: -7 + hipY - sway * 0.3 };
+        h2 = { x: 1 - sway, y: -7 + hipY + sway * 0.3 };
         break;
       }
       case 'jump':
-        // 收腿、双手上扬
-        f1 = { x: 4, y: groundOff - 10 };
-        f2 = { x: -5, y: groundOff - 3 };
-        h1 = { x: 7, y: -21 + hipY };
-        h2 = { x: -1, y: -20 + hipY };
+      case 'fall': {
+        const t = ASG.math.clamp((this.vy + 200) / 520, 0, 1);
+        f1 = { x: 3 + t * 7, y: ground - 12 + t * 10 };
+        f2 = { x: -11 + t * 4, y: ground - 7 + t * 5 };
+        h1 = { x: 12 + t * 2, y: -24 + t * 17 + hipY };
+        h2 = { x: -11 + t, y: -3 - t * 12 + hipY };
         break;
-      case 'fall':
-        // 双腿张开缓冲，手臂张开保持平衡
-        f1 = { x: 6, y: groundOff - 1 };
-        f2 = { x: -6, y: groundOff - 1 };
-        h1 = { x: 8, y: -15 + hipY };
-        h2 = { x: -4, y: -14 + hipY };
-        break;
+      }
       case 'win':
-        // 原地站定，一只手举起来挥舞，另一只自然垂落
-        f1 = { x: 3.5, y: groundOff };
-        f2 = { x: -3.5, y: groundOff };
         h1 = { x: 5 + Math.sin(this.time * 6) * 2.5, y: -23 + Math.sin(this.time * 8) * 1.5 + hipY };
-        h2 = { x: 0, y: 6 + hipY };
         break;
     }
-
-    // 攻击推掌：短暂覆盖手目标（前手前伸、后手收于胸前）
-    if (this.attackT > 0) {
-      h1 = { x: 15, y: -9 };
-      h2 = { x: 0.5, y: -8 };
+    if (this.onGround) {
+      this.groundFoot(f1);
+      this.groundFoot(f2);
     }
 
-    // 肩/颈/头：整体跟随髋部高度（脚目标固定在地面，IK 自动伸缩腿）
     const neck = { x: 0.5, y: p.neckY + hipY };
     const shoulderF = { x: 2, y: p.shoulderY + hipY };
     const shoulderB = { x: -0.5, y: p.shoulderY + 0.5 + hipY };
+    if (!this.win && this.attackT > 0) {
+      h1 = { x: 17, y: -11 };
+      h2 = { x: 2.5, y: -9 };
+    } else if (weight) {
+      const a = swing.angle * 0.72 - this.leanVis;
+      h1.x = ASG.math.lerp(h1.x, shoulderF.x + 16 * Math.cos(a), weight);
+      h1.y = ASG.math.lerp(h1.y, shoulderF.y + 16 * Math.sin(a), weight);
+      h2.x = ASG.math.lerp(h2.x, -10, weight);
+      h2.y = ASG.math.lerp(h2.y, -4, weight);
+    }
 
-    // 注意：canvas 的 y 轴向下，bend 符号与几何直觉相反——
-    // bend=-1 使关节向目标的前侧（局部 +x）偏移 → 膝盖向前；
-    // bend=+1 使关节向目标的后侧偏移 → 肘向后。
-    const legF = ASG.math.solveIK(0, hipY, p.thigh, p.shin, f1.x, f1.y, -1);   // 膝向前
-    const legB = ASG.math.solveIK(0, hipY, p.thigh, p.shin, f2.x, f2.y, -1);
-    const armF = ASG.math.solveIK(shoulderF.x, shoulderF.y, p.upperArm, p.foreArm, h1.x, h1.y, 1); // 肘向后
-    const armB = ASG.math.solveIK(shoulderB.x, shoulderB.y, p.upperArm, p.foreArm, h2.x, h2.y, 1);
-
+    // 局部 +x 为面朝方向，膝盖朝前、手肘向后。
+    const { solveIK } = ASG.math;
     return {
-      neck,
-      hipY,
+      neck, hipY, shoulderF, shoulderB, swing,
       head: { x: 0.5, y: p.neckY - 6.5 + hipY },
-      shoulderF, shoulderB,
-      legF, legB, armF, armB,
+      legF: solveIK(0, hipY, p.thigh, p.shin, f1.x, f1.y, -1),
+      legB: solveIK(0, hipY, p.thigh, p.shin, f2.x, f2.y, -1),
+      armF: solveIK(shoulderF.x, shoulderF.y, p.upperArm, p.foreArm, h1.x, h1.y, 1),
+      armB: solveIK(shoulderB.x, shoulderB.y, p.upperArm, p.foreArm, h2.x, h2.y, 1),
     };
   }
 
-  draw(ctx) {
-    const p = this.prop;
-
-    // 地面影子
-    const air = !this.onGround;
+  drawScarf(ctx, neck) {
     ctx.save();
-    ctx.globalAlpha = air ? 0.1 : 0.22;
-    ctx.fillStyle = '#000';
-    ctx.beginPath();
-    ctx.ellipse(this.x, this.y + this.r + 2, air ? 11 : 24, 3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 跑动时身体前倾。canvas 变换是"后调用先作用"：
-    // 必须先 scale 再 rotate（矩阵 S·R）→ 旋转发生在作者空间（+x = 面朝方向），
-    // 镜像后自然表现为朝移动方向前倾；顺序反了（R·S）时旋转在屏幕空间，
-    // 向左跑就会错误地向右倾。
-    const lean = this.leanVis;
-    const pose = this.computePose();
-
-    ctx.save();
-    // 受击无敌：闪烁
-    if (this.invuln > 0 && Math.sin(this.time * 30) > 0) ctx.globalAlpha = 0.4;
-    ctx.translate(this.x, this.y);
+    ctx.translate(neck.x, neck.y);
+    ctx.rotate(-this.leanVis);
     ctx.scale(this.facing, 1);
-    ctx.rotate(lean);
+    const tail = this.scarf[this.scarf.length - 1];
+    const gradient = ctx.createLinearGradient(0, 0, tail.x, tail.y);
+    gradient.addColorStop(0, '#ff9d4e');
+    gradient.addColorStop(0.43, '#ff5637');
+    gradient.addColorStop(1, '#df3045');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (const p of this.scarf) ctx.lineTo(p.x + p.nx, p.y + p.ny);
+    const notch = this.scarf[this.scarf.length - 2];
+    ctx.lineTo(notch.x, notch.y);
+    for (let i = this.scarf.length - 1; i >= 0; i--) {
+      const p = this.scarf[i];
+      ctx.lineTo(p.x - p.nx, p.y - p.ny);
+    }
+    ctx.fill();
+    ctx.strokeStyle = '#ffab59';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (const p of this.scarf) ctx.lineTo(p.x + p.nx * 0.75, p.y + p.ny * 0.75);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  draw(ctx, engine) {
+    if (this.shadowDist != null) {
+      const strength = 1 - this.shadowDist / 180;
+      ctx.save();
+      ctx.globalAlpha = strength * 0.35;
+      ctx.fillStyle = '#02161f';
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.y + this.r + this.shadowDist + 1, 16 * strength, 2.6, this.slope, 0, ASG.math.TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const pose = this.computePose();
+    const hip = { x: 0, y: pose.hipY };
+    const { neck, head } = pose;
+    ctx.save();
+    const hurt = this.invuln > 0 && this.hp > 0 && !this.win;
+    // 无敌期仍能看清主角。减少动态效果时仅用固定的红色轮廓提示。
+    if (hurt && !engine?.reducedMotion) ctx.globalAlpha = 0.82 - 0.18 * Math.cos(this.invuln * 16);
+    ctx.translate(this.x, this.y);
+    // 先镜像再旋转。前倾在局部坐标中计算，左右转身时方向一致。
+    ctx.scale(this.facing, 1);
+    ctx.rotate(this.leanVis);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const glow = ctx.createRadialGradient(0, -10, 2, 0, -10, 32);
+    glow.addColorStop(0, 'rgba(169,239,255,0.18)');
+    glow.addColorStop(1, 'rgba(169,239,255,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-32, -42, 64, 64);
+    this.drawScarf(ctx, neck);
 
-    const drawLimb = (root, ik, color, w) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = w;
+    const ink = hurt ? '#932e38' : '#092333';
+    const line = '#fff9e8';
+    const back = '#afced3';
+    const limb = (root, { jx, jy, ex, ey }, color, w) => {
       ctx.beginPath();
       ctx.moveTo(root.x, root.y);
-      ctx.lineTo(ik.jx, ik.jy);
-      ctx.lineTo(ik.ex, ik.ey);
+      ctx.lineTo(jx, jy);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = w + 1.8;
       ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.beginPath(); ctx.arc(ik.jx, ik.jy, w * 0.42, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(ik.ex, ik.ey, w * 0.42, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.stroke();
     };
+    limb(pose.shoulderB, pose.armB, back, 3.2);
+    limb(hip, pose.legB, back, 3.6);
+    limb(hip, pose.legF, line, 3.8);
 
-    const hip = { x: 0, y: pose.hipY };
-
-    // 后层：后臂、后腿（暗一点，有层次感）
-    drawLimb(pose.shoulderB, pose.armB, '#b3a68e', 3.2);
-    drawLimb(hip, pose.legB, '#b3a68e', 3.6);
-
-    // 躯干
-    ctx.strokeStyle = '#f2e9d8';
-    ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.moveTo(pose.neck.x, pose.neck.y);
+    ctx.moveTo(neck.x, neck.y);
     ctx.lineTo(0, pose.hipY);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 7;
     ctx.stroke();
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    limb(pose.shoulderF, pose.armF, line, 3.4);
+    if (pose.swing) pose.swing.drawSword(ctx, pose.armF);
 
-    // 头
-    ctx.strokeStyle = '#f2e9d8';
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, this.prop.headR, 0, ASG.math.TAU);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = line;
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(pose.head.x, pose.head.y, p.headR, 0, Math.PI * 2);
     ctx.stroke();
-
-    // 眼睛（朝面朝方向看，一点即可，不画表情）
-    ctx.fillStyle = '#ffcf4d';
+    ctx.fillStyle = '#ffdf87';
     ctx.beginPath();
-    ctx.arc(pose.head.x + 2.4, pose.head.y - 0.8, 1.4, 0, Math.PI * 2);
+    ctx.arc(head.x + 2.4, head.y - 0.8, 1.5, 0, ASG.math.TAU);
     ctx.fill();
 
-    // 前层：前腿、前臂
-    drawLimb(hip, pose.legF, '#f2e9d8', 3.8);
-    drawLimb(pose.shoulderF, pose.armF, '#f2e9d8', 3.4);
-
+    ctx.strokeStyle = '#ef4631';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(-4, neck.y - 0.5);
+    ctx.lineTo(4.2, neck.y + 1.4);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffae60';
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
     ctx.restore();
   }
 };
